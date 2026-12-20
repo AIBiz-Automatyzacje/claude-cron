@@ -125,6 +125,38 @@ try {
         }
     }
 
+    # --- Test 3b: aktualizacja bez pytań zostawia poprzedni kod jako .previous (rollback) ---
+    function Test-NonInteractiveKeepsPrevious {
+        $target = Join-Path $Sandbox "t3b-install\claude-cron"
+        $script:InstallDir = $target
+        New-Item -ItemType Directory -Path (Join-Path $target "data") -Force | Out-Null
+        Set-Content -Path (Join-Path $target "data\SENTINEL") -Value "guard"
+        Set-Content -Path (Join-Path $target "server.js") -Value "old-code"
+        New-Item -ItemType Directory -Path "$target.previous" -Force | Out-Null
+        Set-Content -Path (Join-Path "$target.previous" "server.js") -Value "older-code"
+        $fresh = Join-Path $Sandbox "t3b-fresh"
+        $tmp   = Join-Path $Sandbox "t3b-tmp"
+        New-Item -ItemType Directory -Path $fresh -Force | Out-Null
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        Set-Content -Path (Join-Path $fresh "server.js") -Value "new-code"
+        Set-Content -Path (Join-Path $fresh "setup.mjs") -Value "x"
+
+        $script:NonInteractive = $true
+        try { Install-FreshRepo -FreshDir $fresh -TmpDir $tmp }
+        finally { $script:NonInteractive = $false }
+
+        $okCode = (Get-Content -Raw (Join-Path $target "server.js")).Trim() -eq "new-code"
+        $okData = Test-Path -LiteralPath (Join-Path $target "data\SENTINEL")
+        $okPrev = (Get-Content -Raw (Join-Path "$target.previous" "server.js")).Trim() -eq "old-code"
+        $okPrevNoData = -not (Test-Path -LiteralPath (Join-Path "$target.previous" "data"))
+        if ($okCode -and $okData -and $okPrev -and $okPrevNoData) {
+            Test-Pass "aktualizacja bez pytań: nowy kod, data\ przeniesione, poprzedni kod w .previous"
+        } else {
+            Test-Problem "aktualizacja bez pytań: code=$okCode data=$okData previous=$okPrev previousBezData=$okPrevNoData"
+        }
+        $script:InstallDir = Join-Path $Sandbox "claude-cron"
+    }
+
     # --- Test 4: install na czysto (brak istniejącej instalacji) ---
     function Test-FreshInstallWhenNoExisting {
         $target = Join-Path $Sandbox "t4-install\claude-cron"
@@ -553,6 +585,7 @@ try {
     Test-PreserveMovesDataAndNode
     Test-PreserveNoopWhenNoOld
     Test-RerunPreservesSentinel
+    Test-NonInteractiveKeepsPrevious
     Test-FreshInstallWhenNoExisting
     Test-StopPulsIgnoresForeignNode
     Test-ResolveInstallDirEmptyAnswer
