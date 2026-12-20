@@ -444,12 +444,23 @@ function Install-FreshRepo {
                 "Dane w $InstallDir sa NIETKNIETE. Zamknij proces trzymajacy port i uruchom instalator ponownie.")
         }
         Move-PreservedDirs -OldDir $InstallDir -FreshDir $FreshDir
-        # Stara instalacja idzie do kosza w tmp (sprzatane przez finally).
-        $trash = Join-Path $TmpDir "old-install"
-        if (Test-Path -LiteralPath $trash) {
-            Remove-Item -LiteralPath $trash -Recurse -Force
+        if ($NonInteractive) {
+            # Aktualizacja: poprzedni kod zostaje obok jako <instalacja>.previous - do niego
+            # wraca serwer, gdy nowa wersja nie wstanie (lib/rollback.js, zagrozenie #9).
+            # Jedna kopia, jak w install.sh.
+            $previous = "$InstallDir.previous"
+            if (Test-Path -LiteralPath $previous) {
+                Remove-Item -LiteralPath $previous -Recurse -Force
+            }
+            Move-Item -LiteralPath $InstallDir -Destination $previous
+        } else {
+            # Stara instalacja idzie do kosza w tmp (sprzatane przez finally).
+            $trash = Join-Path $TmpDir "old-install"
+            if (Test-Path -LiteralPath $trash) {
+                Remove-Item -LiteralPath $trash -Recurse -Force
+            }
+            Move-Item -LiteralPath $InstallDir -Destination $trash
         }
-        Move-Item -LiteralPath $InstallDir -Destination $trash
     }
 
     # Swieze repo na miejsce docelowe.
