@@ -97,6 +97,33 @@ test('przebieg zapisuje model, tokeny i notatkę; Użycie i Harmonogram je licz�
   assert.deepEqual(day.body.runs.map((r) => [r.job_name, r.status]), [['Raport', 'success']]);
 });
 
+async function waitForRun(runId) {
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    const r = await call('GET', `/api/runs/${runId}`);
+    if (r.body.status !== 'queued' && r.body.status !== 'running') return r.body;
+  }
+  return null;
+}
+
+test('markery: [[no-update]] z webhooka = cichy, ręcznie = udany; [[failed: …]] = nieudany', { skip: SPAWN_REASON }, async () => {
+  // Arrange
+  const quietJob = (await call('POST', '/api/jobs', { name: 'Cicha', arguments: '[atrapa:sleep=0] [atrapa:answer=[[no-update]]]' })).body;
+  const failJob = (await call('POST', '/api/jobs', { name: 'Zgłasza', arguments: '[atrapa:sleep=0] [atrapa:answer=[[failed: Asana milczy]]]' })).body;
+  const hook = (await call('POST', `/api/jobs/${quietJob.id}/webhook`)).body;
+
+  // Act
+  const viaHook = await call('POST', `/webhook/${hook.webhook_token}`, { x: 1 });
+  const quiet = await waitForRun(viaHook.body.run_id);
+  const manual = await waitForRun((await call('POST', `/api/jobs/${quietJob.id}/trigger`)).body.id);
+  const failed = await waitForRun((await call('POST', `/api/jobs/${failJob.id}/trigger`)).body.id);
+
+  // Assert
+  assert.equal(quiet.status, 'quiet');
+  assert.equal(manual.status, 'success');
+  assert.deepEqual([failed.status, failed.exit_code, failed.error_msg], ['failed', 0, 'Asana milczy']);
+});
+
 test('złe parametry Użycia i Harmonogramu → 400', async () => {
   const bad = await Promise.all([
     call('GET', '/api/usage?days=0'),
