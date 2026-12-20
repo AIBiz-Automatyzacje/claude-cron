@@ -20,5 +20,8 @@
     "gray-matter": "^4.0.3",
     "koffi": "^2.0.0",
     "pg": "^8.20.0"
+  },
+  "devDependencies": {
+    "fast-check": "5.0.1"
   }
 }

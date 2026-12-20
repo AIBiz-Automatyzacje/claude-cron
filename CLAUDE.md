@@ -12,13 +12,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 npm start                 # uruchom serwer (node --disable-warning=ExperimentalWarning server.js)
-npm test                  # wszystkie testy (node:test, wbudowany runner — zero zależności testowych)
+npm test                  # wszystkie testy (node:test, wbudowany runner; jedyna zależność testowa: fast-check)
 node --test lib/db.test.js         # pojedynczy plik testowy
 node --test setup.test.mjs         # testy setupu (ESM)
 node --test scripts/inbox/inbox-pull.test.mjs   # testy skryptów Team OS inbox (ESM)
 ```
 
-Nie ma buildu, bundlera, lintera ani typecheckera. Backend to czysty CommonJS, frontend to vanilla JS ładowany bezpośrednio przez `<script>` (patrz `public/index.html`). Testy używają wyłącznie wbudowanego `node:test` + `node:assert`.
+Nie ma buildu, bundlera, lintera ani typecheckera. Backend to czysty CommonJS, frontend to vanilla JS ładowany bezpośrednio przez `<script>` (patrz `public/index.html`). Testy używają wbudowanego `node:test` + `node:assert`; jedyną zależnością deweloperską jest `fast-check` do testów własności.
 
 Instalatory (odpalane przez usera, nie w dev-loopie): `install.sh` (macOS), `install.ps1` (Windows), `scripts/install-vps.sh` (Linux/VPS), setup lokalny `setup.mjs`. Ich testy: `install.test.sh`, `install.ps1.Tests.ps1` (na macOS: `pwsh -NoProfile -File install.ps1.Tests.ps1`), `scripts/install-vps.test.sh`, `setup.test.mjs`. Szczegóły instalatorów i setupu: [docs/architektura/instalacja-i-setup.md](docs/architektura/instalacja-i-setup.md).
 
@@ -57,6 +57,8 @@ Ręczny router na czystym `node:http`, match po `segments`/`method`; trasy `/api
 ## Konwencje projektu
 
 - **Testy: `node:test` kolokowane obok źródła** (`lib/db.test.js` przy `lib/db.js`). Wstrzykiwanie zależności dla testowalności: `db.setDbPath(':memory:')`, czyste funkcje z argumentami zamiast globali (`computeMissedJobs`, `isNodeSupported`, helpery `setup.mjs`). I/O to cienka skorupa w `main()`. Testy HTTP na żywym procesie: `CLAUDE_CRON_DB_PATH` (ścieżka bazy), `CLAUDE_CRON_CLAUDE_BIN` (atrapa CLI).
+- **Testy własności `[Własność]`** (`*.property.test.js`, fast-check): niezmienniki czystych funkcji na losowych danych — picker kolejki, decyzja tokenu API. `fc.assert` w fast-check 5 zwraca Promise: test musi być `async` i robić `await fc.assert(...)`, inaczej porażka wypada po końcu testu.
+- **Testy różnicowe przy migracjach routera/HTTP**: `node scripts/dev/porownaj-trasy.mjs <stara-ref> [nowa-ref|.]` — obie wersje dostają te same losowe ciągi żądań i muszą odpowiedzieć tak samo; trasy i klucze dodane celowo wyłączasz `--pomin` / `--pomin-klucz`.
 - **Komentarze po polsku, wyjaśniają NIE-oczywiste decyzje** — nie opisuj oczywistości.
 - Obowiązują reguły z `.claude/rules/coding-rules.md` i indeks wiedzy [docs/learned-patterns.md](docs/learned-patterns.md) (czytaj przed pracą w udokumentowanym obszarze).
 - Praca nad zadaniami: `docs/active/` (w toku), `docs/plans/`, `docs/completed/`, `docs/solutions/` (baza wiedzy). Workflow przez skille `/dev-docs*` i `/dev-compound`.
