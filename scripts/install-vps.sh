@@ -1305,6 +1305,8 @@ build_puls_env_lines() {
   printf 'Environment=PATH=%s/.local/bin:%s/.npm-global/bin:/usr/local/bin:/usr/bin:/bin\n' "$home" "$home"
 }
 
+# `--supervised`: hamulec pętli restartów i powrót do poprzedniej wersji po nieudanych
+# startach (lib/start-guard.js, lib/rollback.js) — jak pod launchd i Harmonogramem zadań.
 create_systemd_service() {
   echo ""
   info "Tworzę serwis systemd..."
@@ -1325,7 +1327,7 @@ After=network.target
 Type=simple
 User=$CLAUDE_USER
 WorkingDirectory=$INSTALL_DIR
-ExecStart=$node_path --disable-warning=ExperimentalWarning $INSTALL_DIR/server.js
+ExecStart=$node_path --disable-warning=ExperimentalWarning $INSTALL_DIR/server.js --supervised
 Restart=on-failure
 RestartSec=10
 

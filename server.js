@@ -1,10 +1,21 @@
 require('./lib/runtime-guard'); // MUSI być pierwszy: fail-fast na złym Node PRZED require node:sqlite
 // Pod autostartem systemowym (flaga `--supervised` z plista / zadania Windows): hamulec
 // pętli restartów i rotacja logu PRZED całą resztą bootu. Ręczny start i testy bez flagi.
-if (process.argv.includes('--supervised')) {
+const SUPERVISED = process.argv.includes('--supervised');
+if (SUPERVISED) {
   const startGuard = require('./lib/start-guard');
-  const { DATA_DIR } = require('./lib/config');
+  const { DATA_DIR, PROJECT_ROOT } = require('./lib/config');
+  const { getInstallVersion, writeVersionFile } = require('./lib/version');
   if (process.platform === 'darwin') startGuard.rotateLogIfLarge(require('./lib/platform').macLogFile());
+  // Zagrożenie #9: nowa wersja, która nie wstaje, wraca do poprzedniej (lib/rollback.js).
+  // Po przywróceniu kodu kończymy proces — autostart podniesie już starą wersję.
+  const restored = require('./lib/rollback').checkOnBoot({
+    file: require('node:path').join(DATA_DIR, 'rollback.json'),
+    repoDir: PROJECT_ROOT,
+    revision: getInstallVersion().revision,
+    writeVersion: writeVersionFile,
+  });
+  if (restored) process.exit(1);
   startGuard.guardStart({ file: require('node:path').join(DATA_DIR, 'starts.json') });
 }
 const http = require('node:http');
@@ -1294,6 +1305,12 @@ for (const jobId of resumeInterrupted.selectResumableJobIds(reapedRuns, db.getJo
 inboxRetention.startInboxRetention({ isHub: currentIsInboxHub });
 
 server.listen(PORT, () => {
+  // Wersja, która przepracowała 5 minut, jest potwierdzona — od teraz to ona jest celem
+  // ewentualnego powrotu (zagrożenie #9).
+  if (SUPERVISED) {
+    const rollback = require('./lib/rollback');
+    setTimeout(() => rollback.confirm(path.join(require('./lib/config').DATA_DIR, 'rollback.json')), rollback.CONFIRM_AFTER_MS).unref();
+  }
   console.log(`\n🫀  Puls running at http://localhost:${PORT}`);
   console.log(`   Press Ctrl+C to stop\n`);
 });

@@ -408,10 +408,17 @@ install_fresh_repo() {
     # PRZED przenoszeniem: stary daemon musi zniknąć, inaczej biegnie dalej ze starym kodem.
     stop_puls_processes "$INSTALL_DIR"
     preserve_existing_dirs "$INSTALL_DIR" "$fresh_dir"
-    # Stara instalacja idzie do kosza w tmp (sprzątane przez trap EXIT).
-    local trash="$tmp_dir/old-install"
-    rm -rf "$trash"
-    mv "$INSTALL_DIR" "$trash"
+    if [ "$NONINTERACTIVE" = "1" ]; then
+      # Aktualizacja: poprzedni kod zostaje obok jako <instalacja>.previous — do niego wraca
+      # serwer, gdy nowa wersja nie wstanie (lib/rollback.js, zagrożenie #9). Jedna kopia.
+      rm -rf "${INSTALL_DIR}.previous"
+      mv "$INSTALL_DIR" "${INSTALL_DIR}.previous"
+    else
+      # Stara instalacja idzie do kosza w tmp (sprzątane przez trap EXIT).
+      local trash="$tmp_dir/old-install"
+      rm -rf "$trash"
+      mv "$INSTALL_DIR" "$trash"
+    fi
   fi
 
   # Świeże repo na miejsce docelowe.
