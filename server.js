@@ -739,6 +739,9 @@ import('./scripts/inbox/env-loader.mjs')
 // Start scheduler
 scheduler.start();
 
+// #11: aktualizacja w przerwie między przebiegami (macOS/Windows; serwer ma nocny cron).
+require('./lib/idle-update').startIdleUpdates({ updater, executor: require('./lib/executor') });
+
 // #17: jedna ponowna próba rutyn przerwanych restartem (po starcie schedulera — enqueue
 // budzi jego kolejkę). Decyzja i wyjątki opisane w lib/resume-interrupted.js.
 for (const jobId of resumeInterrupted.selectResumableJobIds(reapedRuns, db.getJob)) {
