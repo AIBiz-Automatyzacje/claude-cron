@@ -8,6 +8,7 @@ const scheduler = require('../lib/scheduler');
 const skills = require('../lib/skills');
 const platform = require('../lib/platform');
 const updater = require('../lib/updater');
+const idleUpdate = require('../lib/idle-update');
 const { getInstallVersion } = require('../lib/version');
 const { describeEnvUsage, readPersistedEnvCached } = require('../lib/persisted-env');
 const { describeCapabilities } = require('../lib/capabilities');
@@ -45,7 +46,8 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
   // brak znanej wersji i pad API GitHuba mają własne, rozłączne statusy.
   if (method === 'GET' && urlPath === '/api/update') {
     const out = await updater.handleUpdateRequest({ method: 'GET' });
-    return json(res, out.body, out.status);
+    // `auto` (#11): stan aktualizacji w przerwie — „czekam na przerwę” + „Zrestartuj teraz”.
+    return json(res, { ...out.body, auto: idleUpdate.getIdleUpdateStatus() }, out.status);
   }
 
   // POST /api/update — uruchomienie aktualizacji. Mutujące, więc objęte wspólnym guardem
@@ -57,7 +59,9 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
   // aktualizacji dostaje 409 z serwerowej flagi — blokada w przeglądarce znika po
   // odświeżeniu strony, a dwa równoległe instalatory podmieniałyby katalog z bazą naraz.
   if (method === 'POST' && urlPath === '/api/update') {
-    const out = await updater.handleUpdateRequest({ method: 'POST' });
+    // Ręczny start = „Zrestartuj teraz”: od razu, z przerwaniem trwających przebiegów
+    // (#17 ponowi je raz po starcie). Znacznik restartu jak przy aktualizacji w przerwie.
+    const out = await updater.handleUpdateRequest({ method: 'POST', start: (args) => idleUpdate.startWithHold(updater.startUpdate, args) });
     return json(res, out.body, out.status);
   }
 
