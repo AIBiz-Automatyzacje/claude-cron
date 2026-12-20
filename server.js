@@ -1,4 +1,12 @@
 require('./lib/runtime-guard'); // MUSI być pierwszy: fail-fast na złym Node PRZED require node:sqlite
+// Pod autostartem systemowym (flaga `--supervised` z plista / zadania Windows): hamulec
+// pętli restartów i rotacja logu PRZED całą resztą bootu. Ręczny start i testy bez flagi.
+if (process.argv.includes('--supervised')) {
+  const startGuard = require('./lib/start-guard');
+  const { DATA_DIR } = require('./lib/config');
+  if (process.platform === 'darwin') startGuard.rotateLogIfLarge(require('./lib/platform').macLogFile());
+  startGuard.guardStart({ file: require('node:path').join(DATA_DIR, 'starts.json') });
+}
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -433,6 +441,9 @@ async function handleApi(req, res) {
       // maszynie potrafią stać DWIE instalacje. Bez tego pola setup.mjs nie odróżnia
       // własnego re-runu od cudzej instancji na tym samym porcie i adoptuje obcy proces.
       repo_dir: __dirname,
+      // PID procesu: setup przy przejściu na autostart systemowy zatrzymuje serwer tej
+      // instalacji uruchomiony po staremu, zanim launchd/Harmonogram postawi nowy.
+      pid: process.pid,
       // Wersja zainstalowanego kodu (rewizja + data pobrania + źródło). Czytana z pliku
       // pisanego przez instalator, nie z gita — instalacja zipowa/tarballowa nie ma repo.
       // Odczyt nie rzuca: brak pliku (stara instalacja) daje `unknown`, /api/status żyje dalej.

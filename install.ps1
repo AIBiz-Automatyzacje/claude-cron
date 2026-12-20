@@ -52,6 +52,11 @@ $NonInteractive = ($env:CLAUDE_CRON_NONINTERACTIVE -eq "1")
 # .node\ = przenosny Node (oszczedza ponowne pobieranie).
 $PreserveDirs = @("data", ".node")
 
+# Flagi dla setup.mjs (np. --yes --workspace C:\vault --port auto) przekazywane dalej bez
+# zmian: `.\install.ps1 --yes ...`. Pod irm|iex argumentow nie ma - wtedy z env
+# CLAUDE_CRON_SETUP_ARGS (rozdzielone spacja; sciezki ze spacja tylko przez .\install.ps1).
+$SetupArgs = if ($args.Count -gt 0) { @($args) } elseif ($env:CLAUDE_CRON_SETUP_ARGS) { @($env:CLAUDE_CRON_SETUP_ARGS -split ' ' | Where-Object { $_ }) } else { @() }
+
 # ============ DETECT ARCH ============
 
 function Get-NodeArch {
@@ -610,6 +615,28 @@ function Clear-BootstrapEnv {
     }
 }
 
+# Autostart systemowy Pulsa 2.0 (lib/autostart-win.js): gdy zadanie ClaudeCron istnieje,
+# serwer startujemy PRZEZ zadanie, nie Start-Process - inaczej po aktualizacji chodzilby
+# proces spoza Harmonogramu (bez ponownych prob po awarii, z oknem konsoli). Zadanie ma
+# MultipleInstancesPolicy=IgnoreNew, wiec czekamy, az poprzednia instancja (conhost po
+# ubitym node) zejdzie, zanim wolamy /Run. Zwraca $false, gdy zadania nie ma (Puls 1.x).
+function Start-PulsTask {
+    $null = & schtasks /Query /TN "ClaudeCron" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    for ($i = 0; $i -lt 20; $i++) {
+        $csv = & schtasks /Query /TN "ClaudeCron" /FO CSV /NH 2>$null
+        if (-not ($csv -match '"Running"|"Uruchomione"')) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    $null = & schtasks /Run /TN "ClaudeCron" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "schtasks /Run ClaudeCron nie powiodl sie (kod $LASTEXITCODE) - startuje serwer bezposrednio."
+        return $false
+    }
+    Write-Host "[ok] Serwer uruchomiony przez autostart systemowy (zadanie ClaudeCron)." -ForegroundColor Green
+    return $true
+}
+
 # Domkniecie aktualizacji BEZ setup.mjs (tryb nieinteraktywny). Dwa kroki, oba potrzebne:
 #   1) zapis data\version.json - bez tego panel po aktualizacji nadal pokazywalby stara
 #      rewizje i "dostepna nowa wersja" w kolko (to setup.mjs normalnie pisze ten plik);
@@ -643,9 +670,11 @@ function Invoke-UpdateFinish {
     Clear-BootstrapEnv
 
     Write-Host "[info] Uruchamiam serwer Pulsa..." -ForegroundColor Cyan
-    Start-Process -FilePath $NodeExe `
-        -ArgumentList "--disable-warning=ExperimentalWarning", "server.js" `
-        -WorkingDirectory $RepoDir -WindowStyle Hidden
+    if (-not (Start-PulsTask)) {
+        Start-Process -FilePath $NodeExe `
+            -ArgumentList "--disable-warning=ExperimentalWarning", "server.js" `
+            -WorkingDirectory $RepoDir -WindowStyle Hidden
+    }
     Write-Host "[ok] Aktualizacja zakonczona." -ForegroundColor Green
 }
 
@@ -669,7 +698,7 @@ function Invoke-Setup {
     # --disable-warning=ExperimentalWarning: setup.mjs czyta lib/db (node:sqlite),
     # a ostrzezenie o eksperymentalnym module wypadloby POMIEDZY pytaniami setupu -
     # dla kursanta nieodroznialne od bledu. Ta sama flaga co w package.json.
-    & $NodeExe "--disable-warning=ExperimentalWarning" (Join-Path $RepoDir "setup.mjs")
+    & $NodeExe "--disable-warning=ExperimentalWarning" (Join-Path $RepoDir "setup.mjs") @SetupArgs
     $code = $LASTEXITCODE
     if ($code -ne 0) { Write-Warning "setup.mjs zakonczyl sie kodem $code." }
     # `exit` TYLKO gdy skrypt uruchomiony z pliku ($PSScriptRoot ustawione: -File / .\install.ps1).

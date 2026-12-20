@@ -59,6 +59,43 @@ jobs:
       - shell: pwsh
         run: ./install.ps1.Tests.ps1
 
+  # Pełna instalacja na czystej maszynie (zamiast VM z macOS u Kacpra): instalator w trybie
+  # bez pytań stawia portable Node, zależności, autostart systemowy i serwer; skrypt
+  # sprawdza, że Puls odpowiada spod launchd / Harmonogramu zadań.
+  instalacja-e2e:
+    name: Instalacja od zera (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalacja --yes (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/vault"
+          printf '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' > "$RUNNER_TEMP/claude"
+          chmod +x "$RUNNER_TEMP/claude"
+          bash install.sh --yes --workspace "$RUNNER_TEMP/vault" --port auto --claude "$RUNNER_TEMP/claude" --no-open
+      - name: Instalacja --yes (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\vault" | Out-Null
+          Set-Content -Path "$env:RUNNER_TEMP\claude.cmd" -Value '@echo 2.1.0 (Claude Code)'
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --yes --workspace "$env:RUNNER_TEMP\vault" --port auto --claude "$env:RUNNER_TEMP\claude.cmd" --no-open
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Puls działa z autostartu
+        shell: bash
+        run: |
+          NODE_BIN=$(ls -d .node/node-v*/bin/node .node/node-v*/node.exe 2>/dev/null | head -1)
+          "$NODE_BIN" scripts/ci/sprawdz-autostart.mjs 7777
+      - name: Log daemona (przy błędzie)
+        if: failure() && runner.os == 'macOS'
+        run: cat ~/Library/Logs/claude-cron/daemon.log || true
+
   audyt-zaleznosci:
     name: npm audit (zależności produkcyjne)
     runs-on: ubuntu-latest

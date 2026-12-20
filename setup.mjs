@@ -42,6 +42,7 @@ import { pickFolderGui, sanitizeDroppedPath } from './setup/gui.mjs';
 import { registerHook, warnIfHookPortStale, writeHook } from './setup/hook.mjs';
 import { askInboxInvite, buildClaudeHandoffMessage, defaultClaudeProbe, installPulsSkill, isClaudeInstalled, persistInstallVersion, persistPulsHome, runSmokeTest, seedStarterJobsWithReport, syncSeededSchedulesOnRunningServer } from './setup/install.mjs';
 import { askNotificationSettings, buildNotificationSettingsPayload, persistNotifySettings, pushNotifySettingsToVps } from './setup/notify.mjs';
+import { installSystemAutostart, isAutostartSupported } from './setup/autostart.mjs';
 import { SETUP_USAGE, autoPortAnswer, parseSetupArgs, resolveWorkspaceNonInteractive, validateClaudeBin } from './setup/args.mjs';
 import { DEFAULT_DASHBOARD_PORT, probeDashboardPort, resolveDashboardPort, resolveInitialPort } from './setup/port.mjs';
 import { startServerAndOpen } from './setup/server.mjs';
@@ -181,6 +182,9 @@ async function main(argv = process.argv.slice(2)) {
   let vpsUrl = null;
   let notifyPayload = null;
   let wantStarterJobs = false;
+  // Serwer pod autostartem systemowym: setup tylko czeka na dashboard, nie spawnuje
+  // własnego procesu (drugi proces na tym samym porcie = pętla restartów launchd).
+  let managedServer = false;
 
   try {
     const workspace = await chooseWorkspace(rl, opts);
@@ -215,7 +219,10 @@ async function main(argv = process.argv.slice(2)) {
     const wantAutostart = rl
       ? (await ask(rl, 'Zainstalować autostart? [T/n]: ', 'T')).toLowerCase() === 't'
       : opts.autostart;
-    if (wantAutostart) {
+    if (wantAutostart && isAutostartSupported()) {
+      await installSystemAutostart({ workspace, nodeBin, port: dashboardPort });
+      managedServer = true;
+    } else if (wantAutostart) {
       const hookFile = writeHook(workspace, REPO_DIR, nodeBin, dashboardPort);
       const added = registerHook(workspace, hookFile, nodeBin);
       console.log(added ? `[ok] Hook zarejestrowany: ${hookFile}` : '[ok] Hook już zarejestrowany.');
@@ -269,7 +276,7 @@ async function main(argv = process.argv.slice(2)) {
   installPulsSkill();
 
   // Auto-start serwera + auto-open przeglądarki (Mac/Win). Link wypisany ZAWSZE.
-  await startServerAndOpen(nodeBin, REPO_DIR, dashboardPort, { open: opts.open });
+  await startServerAndOpen(nodeBin, REPO_DIR, dashboardPort, { open: opts.open, managed: managedServer });
 
   console.log('\n🕹️  Gotowe!\n');
 }
