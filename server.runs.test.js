@@ -579,3 +579,14 @@ test('GET/PUT /api/settings/update-channel: domyślnie stable, beta zapisywana, 
   assert.deepEqual([put.body.ref, put.body.channel], ['beta', 'beta']);
   assert.equal((await api('/api/settings/update-channel')).body.ref, 'beta');
 });
+
+// Krok 1, funkcja #5: bez globalnego ACAO:* obca strona w przeglądarce nie odczyta API.
+test('API nie wysyła Access-Control-Allow-Origin (także na preflight OPTIONS)', async () => {
+  const res = await fetch(url('/api/status'), { headers: { Origin: 'http://evil.com' } });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+  await res.arrayBuffer();
+
+  const pre = await fetch(url('/api/jobs'), { method: 'OPTIONS', headers: { Origin: 'http://evil.com', 'Access-Control-Request-Method': 'POST' } });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), null);
+});
