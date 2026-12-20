@@ -209,7 +209,7 @@ Cel: obecny Puls Kacpra (Mac i serwer) działa bez zmian przez cały czas budowy
 ### Ochrona produkcji
 
 - **Produkcyjny Puls na Macu działa z głównego katalogu tego repo** (agent launchd `com.claude-cron.daemon`, port 7777, baza w `data/`). Przełączenie gałęzi albo `git pull` w tym katalogu podmienia kod, który załaduje się przy najbliższym restarcie. W trakcie budowy nie robimy tam ani jednego, ani drugiego.
-- **Kod powstaje w osobnym worktree** (np. `../claude-cron-dev`), na gałęziach `feature/*`. Ma własne `data/`, bo katalog jest w `.gitignore`.
+- **Kod powstaje w osobnym worktree** (np. `../claude-cron-dev`), na gałęziach `feature/*`. Ma własne `data/`, bo katalog jest w `.gitignore`. *(20.12)* Cała 2.0 idzie na gałąź `v2` (PR-y z `feature/*`), a na `main` dopiero przy wydaniu. Instrukcja, skrypt instancji testowej i atrapa CLI: [`docs/operator/srodowisko-v2.md`](../operator/srodowisko-v2.md).
 - **Serwer przechodzi na `stable` przed pierwszym merge'em kodu do `main`.** Instalator zakłada na nim cron o 02:00, który robi `git pull` bieżącej gałęzi i restart.
 - **Na koncie Kacpra nie uruchamiamy `setup.mjs`, `install.sh` ani `installMac()`.** Setup nadpisuje profil powłoki, `~/.claude-cron-home` i pliki w `.claude` vaulta, a `installMac()` usuwa agenta `com.claude-cron.daemon`, czyli produkcję.
 - Bezpiecznik do kroku 1: setup odmawia działania, gdy na tym samym koncie działa już Puls z innego katalogu (`repo_dir` w `/api/status`).
