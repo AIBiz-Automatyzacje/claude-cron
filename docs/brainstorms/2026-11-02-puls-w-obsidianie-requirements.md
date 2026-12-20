@@ -6,7 +6,19 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 
 > Zacznij od tej sekcji po powrocie do zadania. Szczegóły uzasadnień są niżej w dokumencie.
 
-**Gdzie jesteśmy:** plan zaktualizowany po przeglądzie OpenBota i Rerun (sekcja „Przegląd 20.12”), krok 0 („Kolejność”) zrobiony po stronie repo i Maca. Kodu funkcji 2.0 jeszcze nie ma.
+**Gdzie jesteśmy (20.12 wieczór):** kroki 1–5 zrobione na gałęziach `v2` obu repo, CI zielone na 3 systemach. Nic nie jest wydane: `main`/`stable` Pulsa i `main` Launchera bez zmian, produkcja na Macu i serwer nietknięte.
+
+| Krok | Puls (`v2`) | Launcher (`v2`) |
+|---|---|---|
+| 1. Instalacja i autostart | #19–#26: CI, refaktor `setup.mjs`, `--yes`, launchd/schtasks, keep-awake, kanał `stable`, cron serwera przez updater, bez `ACAO: *`, #17, rollback | — |
+| 2. API dla Launchera | #27–#31: `routes/`, kontrakt guardów, `capabilities`, `data/instance.json`, token API (tylko ruch z sieci) | #1: karta Pulsa, klient, „Zainstaluj Pulsa” |
+| 3. Rutyny | #33 | #2: lista + szczegóły, kompakt/szeroki |
+| 4. Harmonogram, Użycie, Historia, Ustawienia | #34 model + powiadomienia, #35 tokeny, `/api/usage`, `/api/schedule` | #3: cztery ekrany |
+| 5. Scheduler i limity | #36 ciche rutyny, #37 limit konta (wstrzymanie, `--resume`, wait/skip), #38 skrypt sprawdzający (#16), #39 pominięte jako jeden wpis (#10), #40 aktualizacja w przerwie (#11), #41 odporność timera (#18, #19) | #4 powiadomienia i Limity konta, #5 skrypt sprawdzający i okno pominięć, #6 aktualizacja w przerwie |
+
+Testy przy każdym PR: jednostkowe, `[Własność]` (fast-check), e2e HTTP na żywym procesie z atrapą CLI, różnicowe tras (`scripts/dev/porownaj-trasy.mjs`) przy zmianach routera i schematu.
+
+**Poza zakresem tej rundy (świadomie):** status „Wymaga uwagi” (Puls nie ma dziś zdarzenia, które by go ustawiało — przebiegi idą z `--dangerously-skip-permissions`), diagnostyka #13, czekanie na sieć po wybudzeniu #20 ponad obecną karencję 45 s (R11), #21 wznowienie tylko na tym samym koncie (dziś: nieudane wznowienie = przebieg od nowa).
 
 **Decyzje Kacpra z 20.12**
 - Rutyna przerwana limitem konta jest po resecie **wznawiana** (`claude -p --resume <session_id>`), nie zaczynana od nowa (#9).
@@ -25,10 +37,10 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 | Testowy vault `~/puls-test-vault` | ✅ tworzony przez `scripts/dev/test-instance.sh` |
 | Serwer przełączony na `stable` | ✅ 20.12 (na prośbę Kacpra): `## stable...origin/stable`, rewizja `64aad1d`, bez restartu. Nocny `git pull` idzie teraz za `stable`. Wpis crona u roota niesprawdzony (wymaga hasła) |
 
-**Następny krok**
-1. ~~Kacper przełącza serwer na `stable`.~~ Zrobione 20.12.
-2. Start kroku 1 na `v2`, w worktree `claude-cron-dev`: najpierw refaktor `setup.mjs` bez zmiany zachowania (osobny commit, `npm test` zielony przed i po), potem tryb instalacji bez pytań, autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable` w updaterze, cron serwera przez updater, usunięcie `ACAO: *`, dokończenie przebiegu przerwanego restartem (#17). Zagrożenia #1–#9.
-3. Przy okazji kroku 1: luka o wysokiej wadze w `js-yaml` (zależność pośrednia przez `gray-matter`; spreparowany plik może mocno obciążyć procesor), zgłoszona przez `npm ci` 20.12. Naprawa na `v2`, nie na produkcji.
+**Następny krok** (wszystko poniżej czeka na zgodę Kacpra)
+1. Przegląd całości na instancji testowej (`scripts/dev/test-instance.sh`, port 7787) i w Obsidianie z Launcherem z gałęzi `v2`.
+2. Wydanie na kanał `beta` dla Filipa (po skończeniu kroków 1–5, decyzja z 20.12). Przy wydaniu Launchera `v2` → `main` cofnąć revert `58767dc`.
+3. Ostateczny test: przełączenie produkcji Kacpra na 2.0 według „Przełączenie produkcji na 2.0” w `docs/operator/srodowisko-v2.md` (kopia `data/`, zapisany SHA, powrót).
 
 **Decyzje Kacpra z 20.12 (po południu)**
 
