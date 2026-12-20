@@ -37,6 +37,8 @@ const PRIVATE_ROUTES = [
   ['PUT', '/api/settings/update-channel'],
   ['GET', '/api/settings/power'],
   ['PUT', '/api/settings/power'],
+  ['GET', '/api/settings/api-auth'],
+  ['PUT', '/api/settings/api-auth'],
   ['GET', '/api/settings/concurrency'],
   ['PUT', '/api/settings/concurrency'],
   ['GET', '/api/update'],

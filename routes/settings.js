@@ -8,6 +8,7 @@ const updateChannel = require('../lib/update-channel');
 const { MODES: KEEP_AWAKE_MODES, STATE_KEY: KEEP_AWAKE_STATE_KEY } = require('../lib/keep-awake');
 const { resolveNotifyConfig, buildMaskedNotifySettings, sanitizeNotifySettings } = require('../lib/notify-config');
 const { pushNotifySettings, buildPushPayload } = require('../lib/notify-push');
+const apiToken = require('../lib/api-token');
 const { NOT_HANDLED, json, error, parseBody } = require('./http');
 
 async function handle(req, res, { method, path: urlPath, segments, params }, ctx) {
@@ -18,7 +19,7 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
   // przeglądarkę, a przycisk w modalu działa też przy pustych polach (GET zwraca maski).
   if (method === 'POST' && urlPath === '/api/settings/notifications/push-to-vps') {
     const config = resolveNotifyConfig(db.getState, process.env);
-    const result = await pushNotifySettings({ vpsUrl: VPS_API_URL, settings: buildPushPayload(config) });
+    const result = await pushNotifySettings({ vpsUrl: VPS_API_URL, settings: buildPushPayload(config), token: apiToken.resolveVpsToken(db.getState) });
     if (result.ok) return json(res, result);
     // Statusy spójne z proxyToVps: brak VPS = 503; reszta padów pusha = 502 (bad gateway)
     const status = result.reason === 'vps_not_configured' ? 503
@@ -104,6 +105,35 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
       // 10 min — kilkanaście minut ciszy po kliknięciu „Zapisz").
       scheduler.processQueue().catch((err) => console.error('[scheduler] processQueue:', err.message));
       return json(res, { max_concurrent: scheduler.readMaxConcurrent() });
+    }
+  }
+
+
+  // GET/PUT /api/settings/api-auth — token API (zagrożenie #15). Pełny token i każda zmiana
+  // tylko z tej maszyny (loopback): ktoś z tokenem w tailnecie nie może wyłączyć ochrony
+  // ani podmienić tokenu serwera, do którego mówi proxy.
+  if (urlPath === '/api/settings/api-auth') {
+    const local = apiToken.isLoopback(req.socket.remoteAddress);
+    if (method === 'PUT') {
+      if (!local) return error(res, 'Zmiana ochrony API tylko z tego komputera', 403);
+      const body = await parseBody(req);
+      if (body.mode !== undefined) {
+        if (!apiToken.MODES.includes(body.mode)) return error(res, `mode: oczekiwano jednego z ${apiToken.MODES.join(', ')}`);
+        db.setState(apiToken.STATE_KEY, body.mode);
+      }
+      if (body.vps_token !== undefined) {
+        if (typeof body.vps_token !== 'string') return error(res, 'vps_token: oczekiwano tekstu');
+        // Pusty string czyści (resolveVpsToken traktuje '' jak brak; env wraca do gry).
+        db.setState(apiToken.VPS_TOKEN_STATE_KEY, body.vps_token.trim());
+      }
+    }
+    if (method === 'GET' || method === 'PUT') {
+      return json(res, {
+        mode: apiToken.normalizeMode(db.getState(apiToken.STATE_KEY)),
+        modes: apiToken.MODES,
+        token: local ? ctx.apiToken() : null,
+        vps_token_configured: Boolean(apiToken.resolveVpsToken(db.getState)),
+      });
     }
   }
 

@@ -19,6 +19,7 @@ if (SUPERVISED) {
   startGuard.guardStart({ file: require('node:path').join(DATA_DIR, 'starts.json') });
 }
 const http = require('node:http');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PORT, PUBLIC_DIR, WEBHOOK_ENABLED, WEBHOOK_BASE_URL, ASK_ENABLED } = require('./lib/config');
@@ -45,6 +46,15 @@ const {
 } = require('./lib/inbox-api');
 const inboxBlobs = require('./lib/inbox-blobs');
 const instanceFile = require('./lib/instance-file');
+const apiToken = require('./lib/api-token');
+// Token API czytany (albo tworzony) raz przy starcie. Pad zapisu nie ubija serwera:
+// bez tokenu tryb `remote` odrzuca każdy ruch spoza maszyny (fail-closed), lokalny działa.
+let API_TOKEN = null;
+try {
+  API_TOKEN = apiToken.ensureToken(apiToken.tokenFilePath(require('./lib/config').DB_PATH));
+} catch (err) {
+  console.error(`[api-token] Nie odczytałem ani nie utworzyłem tokenu API: ${err.message}`);
+}
 const INSTANCE_FILE = instanceFile.instanceFilePath(require('./lib/config').DB_PATH);
 const { NOT_HANDLED, json, error, parseBody, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
@@ -184,7 +194,7 @@ async function handleApi(req, res) {
     return error(res, 'Cross-origin request rejected', 403);
   }
 
-  const ctx = { keepAwake, resolveUpdateChannel, currentIsInboxHub };
+  const ctx = { keepAwake, resolveUpdateChannel, currentIsInboxHub, apiToken: () => API_TOKEN };
   for (const routes of API_ROUTES) {
     if ((await routes.handle(req, res, route, ctx)) !== NOT_HANDLED) return;
   }
@@ -603,7 +613,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Ask endpoint: /ask/:token — publiczny (dostępny przez Funnel) jak webhook.
-    // KONTRAKT KOLEJNOŚCI matcherów: webhook → ask → inbox → guard XFF → api/static.
+    // KONTRAKT KOLEJNOŚCI matcherów: webhook → ask → inbox → guard XFF → guard tokenu → api/static.
     // Publiczne endpointy (webhook/ask/inbox) MUSZĄ stać PRZED guardem X-Forwarded-For
     // (ruch z Funnela ma nagłówek XFF — inaczej 403 i endpoint jest martwy), a guard MUSI
     // zostać przed api/static (inaczej dashboard — w tym prywatne /api/inbox/members — robi
@@ -633,6 +643,23 @@ const server = http.createServer(async (req, res) => {
     const forwardedFor = req.headers['x-forwarded-for'];
     if (forwardedFor) {
       return error(res, 'Dashboard only accessible via Tailscale', 403);
+    }
+
+    // Guard tokenu API (zagrożenie #15): PO guardzie XFF, PRZED api/static. Ruch z tej
+    // maszyny przechodzi; z sieci — tylko z tokenem, gdy tryb `remote` (lib/api-token.js).
+    const auth = apiToken.decide({
+      mode: db.getState(apiToken.STATE_KEY),
+      token: API_TOKEN === null ? crypto.randomBytes(32).toString('hex') : API_TOKEN,
+      remoteAddress: req.socket.remoteAddress,
+      headers: req.headers,
+      url: req.url,
+    });
+    if (auth.action === 'login') {
+      res.writeHead(302, { 'Set-Cookie': apiToken.loginCookie(API_TOKEN), Location: auth.location });
+      return res.end();
+    }
+    if (auth.action === 'deny') {
+      return error(res, 'API token required', 401);
     }
 
     if (req.url.startsWith('/api/')) {
