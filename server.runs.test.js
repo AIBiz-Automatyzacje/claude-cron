@@ -600,3 +600,11 @@ test('GET /api/status: capabilities i api_version z lib/capabilities', async () 
     describeCapabilities(),
   );
 });
+
+// Zagrożenie #5: Launcher znajduje port w pliku instancji obok bazy (tu: tmpDir testu).
+test('plik instancji obok bazy: port i pid żywego procesu', () => {
+  const info = JSON.parse(fs.readFileSync(path.join(tmpDir, 'instance.json'), 'utf-8'));
+  assert.equal(info.port, PORT);
+  assert.equal(info.pid, server.pid);
+  assert.equal(info.repo_dir, __dirname);
+});

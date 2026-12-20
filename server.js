@@ -44,6 +44,8 @@ const {
   MAX_BODY_SIZE: INBOX_MAX_BODY_BYTES,
 } = require('./lib/inbox-api');
 const inboxBlobs = require('./lib/inbox-blobs');
+const instanceFile = require('./lib/instance-file');
+const INSTANCE_FILE = instanceFile.instanceFilePath(require('./lib/config').DB_PATH);
 const { NOT_HANDLED, json, error, parseBody, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
@@ -730,6 +732,15 @@ server.listen(PORT, () => {
     const rollback = require('./lib/rollback');
     setTimeout(() => rollback.confirm(path.join(require('./lib/config').DATA_DIR, 'rollback.json')), rollback.CONFIRM_AFTER_MS).unref();
   }
+  // Plik instancji dla Launchera (port po `--port auto`, zagrożenie #5). Pad zapisu nie
+  // może ubić serwera — Launcher spróbuje wtedy domyślnego portu.
+  try {
+    instanceFile.writeInstanceFile(INSTANCE_FILE, instanceFile.buildInstanceInfo({
+      port: PORT, pid: process.pid, repoDir: __dirname, apiVersion: require('./lib/capabilities').API_VERSION,
+    }));
+  } catch (err) {
+    console.warn(`[instance] Nie zapisano ${INSTANCE_FILE}: ${err.message}`);
+  }
   console.log(`\n🫀  Puls running at http://localhost:${PORT}`);
   console.log(`   Press Ctrl+C to stop\n`);
 });
@@ -740,6 +751,7 @@ keepAwake.start();
 // Graceful shutdown
 process.on('SIGINT', () => {
   console.log('\n[shutdown] Stopping...');
+  instanceFile.removeInstanceFile(INSTANCE_FILE, process.pid);
   keepAwake.stop();
   scheduler.stop();
   inboxRetention.stopInboxRetention();
@@ -748,6 +760,7 @@ process.on('SIGINT', () => {
 });
 
 process.on('SIGTERM', () => {
+  instanceFile.removeInstanceFile(INSTANCE_FILE, process.pid);
   keepAwake.stop();
   scheduler.stop();
   inboxRetention.stopInboxRetention();
