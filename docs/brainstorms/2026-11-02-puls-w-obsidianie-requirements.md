@@ -12,7 +12,7 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 4. **Puls chodzi także przy zamkniętym Obsidianie** → autostart systemowy (launchd na Macu, Harmonogram zadań na Windowsie) zamiast obecnego hooka `UserPromptSubmit`. To realizacja odłożonego „Unit 10” z zadania `rownolegle-joby` (moduł `lib/platform.js` już istnieje, nie jest wpięty w ścieżkę usera).
 5. Nazewnictwo w interfejsie: **„rutyna”** zamiast „job/zadanie”, **„serwer”** zamiast „VPS”.
 6. Przełącznik serwerów w lewym górnym rogu karty: „Lokalny” / „Serwer”. Połączenie na razie przez Tailscale.
-7. Nie przenosimy z OpenBota: Zadania (jednorazowe zlecenia w tle, Kacper ma to w sesjach w tle Claude Code), Marketplace. To funkcje OpenBota, Puls ich nie miał. Na sam koniec: Przepływy pracy.
+7. Nie przenosimy z OpenBota: Zadania (jednorazowe zlecenia w tle, Kacper ma to w sesjach w tle Claude Code), Marketplace. To funkcje OpenBota, Puls ich nie miał. *(20.12)* Przepływy pracy (wcześniej „na sam koniec”, w Obsidian Canvas) wypadają z planu, decyzja Kacpra.
 
 ## Ustalenia z roastu (02–03.11)
 
@@ -83,7 +83,7 @@ Każda funkcja dzisiejszego panelu w przeglądarce ma swoje miejsce w Launcherze
   - **Zwolnienie tylko na dowód.** Wstrzymanie kończy się po `resetsAt` albo po przebiegu, który **zaczął się po** wstrzymaniu i przeszedł. Przebieg rozpoczęty przed limitem, który akurat się skończył, niczego nie dowodzi (OpenBot wracał przez to za wcześnie i od razu dostawał odmowę).
   - **Okno tygodniowe** to `seven_day` (w Claude Code „Current week (all models)”), a limity per model przychodzą w `model_scoped`. Nie używamy `seven_day_opus`: OpenBot pokazywał przez to Opusa z 0% przy działających zapytaniach.
   - **Sygnały częściowo udokumentowane.** Dokumentacja Claude Code opisuje teraz kategorie `error` (`rate_limit`, `billing_error`, `authentication_failed`…), teksty komunikatów limitu i zdarzenie `system/api_retry`. Przy `CLAUDE_CODE_RETRY_WATCHDOG=1` CLI samo czeka na reset i wysyła w `api_retry` pole `usage_limit.resets_at` (od v2.1.348). Watchdoga **nie włączamy** w rutynach: trzymałby proces i miejsce w `max_concurrent` godzinami. Wstrzymanie zostaje po stronie Pulsa.
-  - **Wznowienie zamiast powtórki** (Rerun, `limit_resumes`): przebieg przerwany limitem w połowie można po resecie kontynuować przez `claude -p --resume <session_id>`, zamiast zaczynać od zera. Patrz „Otwarte”.
+  - **Wznowienie zamiast powtórki** (Rerun, `limit_resumes`): przebieg przerwany limitem w połowie można po resecie kontynuować przez `claude -p --resume <session_id>`, zamiast zaczynać od zera. **Decyzja (20.12): wznawiamy.** Puls zapisuje `session_id` w `runs`; po resecie limitu przebieg kontynuuje tę samą rozmowę. Od nowa tylko wtedy, gdy wznowienie się nie uda (inne konto, zagrożenie #21, albo brak sesji).
 - **#10 Pominięte przebiegi**: jeden zbiorczy wpis (od, do, liczba), jak w OpenBocie. *(20.12)* Wpis dostaje też pominięcie z powodu wciąż trwającego poprzedniego przebiegu i z powodu limitu, a skleja się tylko z bezpośrednio poprzednim pominięciem z tego samego powodu (OpenBot `769e1bccd`). Znacznik „odpalone” zapisywany **przed** startem przebiegu (wzór: Rerun `runtime/scheduler.ts`), żeby rutyna padająca przy przygotowaniu nie odpalała się co tick.
 - **#11 Aktualizacja w przerwie** (wzór: `idle-restart.ts` w OpenBocie) *(20.12, zmienione)*: poprzednia wersja planu wstrzymywała nowe przebiegi już na czas czekania na przerwę. OpenBot zrobił dokładnie to i wycofał (`bc2c408d8`): przy ciągłej pracy żadna rutyna nie ruszyła aż do ręcznego anulowania. Nowa wersja:
   - Czekanie na przerwę **nie wstrzymuje** rutyn. Przerwa = `/api/status` nie pokazuje żadnego trwającego przebiegu (wzór: Rerun `f7c1d639`, 10 minut czekania).
@@ -267,7 +267,7 @@ Od 02.11 OpenBot dostał ok. 5400 commitów (v0.58 → v0.92), Rerun ok. 2300 (�
 
 **Co obserwujemy, bez zmian w planie**
 
-- OpenBot usunął w listopadzie kanwę rutyn (`c53881297`), bo prawie nikt z niej nie korzystał. To sygnał ostrzegawczy dla kroku 6 (Przepływy w Obsidian Canvas): zanim go zaczniemy, warto sprawdzić, czy kursanci naprawdę tego chcą.
+- OpenBot usunął w listopadzie kanwę rutyn (`c53881297`). Po tej obserwacji Kacper zdecydował, że Przepływy pracy w Obsidian Canvas wypadają z planu (dawny krok 6).
 - OpenBot zaczął dopisywać do promptu rutyny zasadę „najpierw to, co wymaga użytkownika, potem najwyżej 3 punkty”. U nas Puls nic nie dokleja do promptu, więc najwyżej jako wskazówka w szablonie instrukcji.
 - Claude Code ma własne harmonogramy: rutyny w chmurze (od kwietnia 2026) i zaplanowane zadania w aplikacji desktopowej. Przewagą Pulsa zostaje praca na plikach vaulta na własnym komputerze i serwerze, bez chmury; warto to mówić wprost w opisie Launchera.
 - Nowe kroki w kolejności: #16 wchodzi do kroku 5 (ten sam scheduler), #17 do kroku 1 (razem z autostartem, bo restarty systemowe staną się częstsze). Zagrożenia #18–#20 wchodzą do kroku 5, przy refaktorze `run-holds.js`.
@@ -282,13 +282,11 @@ Krok 0 chroni obecną instalację. Każdy następny zaczyna się od fazy refakto
 3. Launcher: ekran Rutyny (z wyborem skilla i „Uruchom test”).
 4. Launcher: Harmonogram, Użycie, Historia, Ustawienia (pełna parzystość z dashboardem).
 5. `claude-cron`: refaktor `stream-json.js` i `run-holds.js` → ciche rutyny, limit, pominięte przebiegi, notatka z wyniku, aktualizacja w przerwie, koszty i pule limitów, *(20.12)* skrypt sprawdzający (#16), odporność schedulera (zagrożenia #18–#20).
-6. Na koniec: Przepływy pracy (pomysł: przepływ rysowany w Obsidian Canvas, Puls czyta plik `.canvas`).
 
 ## Otwarte
 
 - **Panel w przeglądarce**: zachowuje wszystkie obecne funkcje. Do decyzji: czy nowe funkcje trafiają też do niego (wtedy podwójny koszt frontu i refaktor `public/app.js`), czy tylko do Launchera.
 - **Notatka z wyniku (#8)**: wywołanie Haiku po przebiegu (jak w Rerun; koszt i zużycie tej samej puli limitu) czy wyciąganie zdania z odpowiedzi agenta bez dodatkowego wywołania.
 - **Token API** (zagrożenie #15): kiedy i w jakiej formie.
-- *(20.12)* **Limit w połowie przebiegu**: po resecie wznawiać rozmowę (`--resume`, jak Rerun) czy zaczynać przebieg od nowa. Wznowienie oszczędza pracę i limit, ale wymaga zapisu `session_id` w `runs` i działa tylko na tym samym koncie (zagrożenie #21).
 - **Na później**: zatwierdzanie akcji przez człowieka (wzór Rerun, `--resume`), sekrety per rutyna, incydenty w powiadomieniach.
 - Ekran pierwszego uruchomienia Launchera („Sprawdzam Twój komputer”: Claude Code, logowanie, plugin asystenta, Puls, przycisk „Napraw”) i „Kopiuj diagnostykę”: do wpięcia w plan.
