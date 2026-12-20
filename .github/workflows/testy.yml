@@ -90,7 +90,9 @@ jobs:
       - name: Puls działa z autostartu
         shell: bash
         run: |
-          NODE_BIN=$(ls -d .node/node-v*/bin/node .node/node-v*/node.exe 2>/dev/null | head -1)
+          # `|| true`: ls zwraca błąd za wzorzec drugiej platformy, a pipefail ubiłby krok.
+          NODE_BIN=$(ls -d .node/node-v*/bin/node .node/node-v*/node.exe 2>/dev/null | head -1 || true)
+          echo "Node: $NODE_BIN"
           "$NODE_BIN" scripts/ci/sprawdz-autostart.mjs 7777
       - name: Log daemona (przy błędzie)
         if: failure() && runner.os == 'macOS'
