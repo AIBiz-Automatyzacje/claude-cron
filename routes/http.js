@@ -1,0 +1,56 @@
+// Wspólne narzędzia routera HTTP: odpowiedzi JSON, czytanie ciała, dopasowanie ścieżki
+// i guard cross-origin. Każdy moduł w routes/ zwraca NOT_HANDLED, gdy żądanie nie jest
+// jego — wtedy server.js pyta następny moduł, a na końcu odpowiada 404.
+
+const NOT_HANDLED = Symbol('NOT_HANDLED');
+
+function json(res, data, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+function error(res, msg, status = 400) {
+  json(res, { error: msg }, status);
+}
+
+async function parseBody(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      try { resolve(JSON.parse(body)); }
+      catch { resolve({}); }
+    });
+  });
+}
+
+// CSRF guard dla endpointów zwracających/obsługujących SEKRETY (token, invite_code).
+// Guard XFF NIE chroni przed CSRF: strona z evil.com robi fetch do http://localhost:7777
+// BEZ nagłówka X-Forwarded-For (przechodzi guard), a dawne globalne ACAO:* pozwalało jej
+// ODCZYTAĆ pełny token z odpowiedzi 201 — trwałe mintowanie dostępu do skrzynki. Nagłówek
+// zniknął w 2.0, guard zostaje jako druga warstwa (zapis i tak dochodzi bez preflightu).
+// Legalny dashboard jest same-origin (Origin pusty albo == Host); atak z obcej domeny ma
+// Origin tej domeny. Zwraca true, gdy żądanie jest cross-origin (Origin ≠ Host).
+function isCrossOriginRequest(req) {
+  const origin = req.headers['origin'];
+  if (!origin) return false; // brak Origin = nawigacja same-origin / klient nie-przeglądarkowy
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true; // nieparsowalny Origin = traktuj jak obcy
+  }
+  return originHost !== req.headers['host'];
+}
+
+function matchRoute(method, url) {
+  const [pathPart, queryString] = url.split('?');
+  const params = new URLSearchParams(queryString || '');
+  const segments = pathPart.split('/').filter(Boolean);
+
+  // Parse path params
+  // /api/jobs/:id -> segments = ['api', 'jobs', '123']
+  return { method, path: pathPart, segments, params };
+}
+
+module.exports = { NOT_HANDLED, json, error, parseBody, isCrossOriginRequest, matchRoute };

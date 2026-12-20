@@ -21,26 +21,18 @@ if (SUPERVISED) {
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { PORT, PUBLIC_DIR, VPS_API_URL, WEBHOOK_ENABLED, WEBHOOK_BASE_URL, MAINTENANCE_WINDOW, ASK_ENABLED } = require('./lib/config');
+const { PORT, PUBLIC_DIR, WEBHOOK_ENABLED, WEBHOOK_BASE_URL, ASK_ENABLED } = require('./lib/config');
 const ask = require('./lib/ask');
 const db = require('./lib/db');
-const { RUN_STATUSES } = db;
-const computeNextRun = require('./lib/next-run');
 const scheduler = require('./lib/scheduler');
-const executor = require('./lib/executor');
-const skills = require('./lib/skills');
-const platform = require('./lib/platform');
-const { createKeepAwake, normalizeMode: normalizeKeepAwakeMode, MODES: KEEP_AWAKE_MODES, STATE_KEY: KEEP_AWAKE_STATE_KEY } = require('./lib/keep-awake');
+const { createKeepAwake, normalizeMode: normalizeKeepAwakeMode, STATE_KEY: KEEP_AWAKE_STATE_KEY } = require('./lib/keep-awake');
 const inboxSeed = require('./lib/inbox-seed');
 const inboxDb = require('./lib/inbox-db');
 const { isInboxHub } = require('./lib/inbox-hub');
 const inboxRetention = require('./lib/inbox-retention');
-const { getInstallVersion } = require('./lib/version');
 const updater = require('./lib/updater');
 const updateChannel = require('./lib/update-channel');
 const resumeInterrupted = require('./lib/resume-interrupted');
-const { describeEnvUsage, readPersistedEnvCached } = require('./lib/persisted-env');
 const { matchWebhookToken, matchAskToken, queryParams } = require('./lib/webhook');
 const {
   API_VERSION: INBOX_API_VERSION,
@@ -52,8 +44,7 @@ const {
   MAX_BODY_SIZE: INBOX_MAX_BODY_BYTES,
 } = require('./lib/inbox-api');
 const inboxBlobs = require('./lib/inbox-blobs');
-const { resolveNotifyConfig, buildMaskedNotifySettings, sanitizeNotifySettings } = require('./lib/notify-config');
-const { pushNotifySettings, buildPushPayload } = require('./lib/notify-push');
+const { NOT_HANDLED, json, error, parseBody, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
 // więc zmiana ustawienia działa bez restartu.
@@ -80,63 +71,6 @@ const MIME = {
 };
 
 // === Helpers ===
-
-function json(res, data, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(data));
-}
-
-function error(res, msg, status = 400) {
-  json(res, { error: msg }, status);
-}
-
-async function parseBody(req) {
-  return new Promise((resolve) => {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try { resolve(JSON.parse(body)); }
-      catch { resolve({}); }
-    });
-  });
-}
-
-// === Inbox (Team OS Hub) — helpery API administracyjnego ===
-
-// Format kodu zaproszenia: jeden string do wklejenia w setupie członka.
-// Kontrakt współdzielony z parseInviteCode po stronie setup.mjs (IU-3.2).
-const INVITE_CODE_PREFIX = 'puls-inbox:';
-
-function buildInviteCode(funnelUrl, token) {
-  return `${INVITE_CODE_PREFIX}${funnelUrl}#${token}`;
-}
-
-// Maskowanie tokenu członka na liście — configured + ostatnie 4 znaki
-// (wzorzec maskSecret z notify-config: pełny token TYLKO w odpowiedzi POST).
-const MEMBER_TOKEN_VISIBLE_CHARS = 4;
-
-function maskMemberToken(token) {
-  return `…${token.slice(-MEMBER_TOKEN_VISIBLE_CHARS)}`;
-}
-
-// CSRF guard dla endpointów zwracających/obsługujących SEKRETY (token, invite_code).
-// Guard XFF NIE chroni przed CSRF: strona z evil.com robi fetch do http://localhost:7777
-// BEZ nagłówka X-Forwarded-For (przechodzi guard), a dawne globalne ACAO:* pozwalało jej
-// ODCZYTAĆ pełny token z odpowiedzi 201 — trwałe mintowanie dostępu do skrzynki. Nagłówek
-// zniknął w 2.0, guard zostaje jako druga warstwa (zapis i tak dochodzi bez preflightu).
-// Legalny dashboard jest same-origin (Origin pusty albo == Host); atak z obcej domeny ma
-// Origin tej domeny. Zwraca true, gdy żądanie jest cross-origin (Origin ≠ Host).
-function isCrossOriginRequest(req) {
-  const origin = req.headers['origin'];
-  if (!origin) return false; // brak Origin = nawigacja same-origin / klient nie-przeglądarkowy
-  let originHost;
-  try {
-    originHost = new URL(origin).host;
-  } catch {
-    return true; // nieparsowalny Origin = traktuj jak obcy
-  }
-  return originHost !== req.headers['host'];
-}
 
 // Duże, stałe assety (logo/favicon) cache'owane 1h. Kod UI (css/js) i HTML: no-cache
 // (rewalidacja przez ETag → 304) — dashboard zawsze serwuje świeży front po deployu.
@@ -205,107 +139,18 @@ function serveStatic(res, urlPath, reqHeaders = {}) {
   });
 }
 
-// === Router ===
-
-function matchRoute(method, url) {
-  const [pathPart, queryString] = url.split('?');
-  const params = new URLSearchParams(queryString || '');
-  const segments = pathPart.split('/').filter(Boolean);
-
-  // Parse path params
-  // /api/jobs/:id -> segments = ['api', 'jobs', '123']
-  return { method, path: pathPart, segments, params };
-}
-
-// === VPS Proxy ===
-function proxyToVps(req, res, targetPath) {
-  if (!VPS_API_URL) {
-    return error(res, 'VPS not configured (set CLAUDE_CRON_VPS_URL)', 503);
-  }
-
-  const url = new URL(targetPath, VPS_API_URL);
-  const options = {
-    hostname: url.hostname,
-    port: url.port,
-    path: url.pathname + url.search,
-    method: req.method,
-    headers: { 'Content-Type': 'application/json' },
-    timeout: 30000,
-  };
-
-  const proxy = http.request(options, (proxyRes) => {
-    let body = '';
-    proxyRes.on('data', chunk => body += chunk);
-    proxyRes.on('end', () => {
-      res.writeHead(proxyRes.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(body);
-    });
-  });
-
-  let responded = false;
-  proxy.on('error', (err) => {
-    if (responded) return;
-    responded = true;
-    error(res, `VPS unreachable: ${err.message}`, 502);
-  });
-
-  proxy.on('timeout', () => {
-    if (responded) return;
-    responded = true;
-    proxy.destroy();
-    error(res, 'VPS timeout', 504);
-  });
-
-  if (req.method !== 'GET' && req.method !== 'DELETE') {
-    let reqBody = '';
-    req.on('data', chunk => reqBody += chunk);
-    req.on('end', () => proxy.end(reqBody));
-  } else {
-    proxy.end();
-  }
-}
-
-// Parsowanie `job_id` z query stringa. `parseInt('12x', 10)` zwraca 12, a `parseInt('x', 10)`
-// daje NaN, które warstwa filtrów traktuje jak brak filtra — odpowiedź wygląda wtedy na
-// poprawną (200 i pełna lista), choć pytanie było o konkretne zadanie. Zwraca `undefined`
-// (brak parametru), liczbę albo `null` (wartość nie do przyjęcia → 400 po stronie routingu).
-function parseJobIdParam(params) {
-  const raw = params.get('job_id');
-  if (raw === null || raw === '') return undefined;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
-
-// Parsowanie okna listy (`limit`/`offset`). Bez tego `?limit=abc` szło do SQLite jako NaN
-// i kończyło się wyjątkiem (500 „coś się zepsuło") zamiast 400 z nazwą złego parametru.
-// Zwraca `undefined` (brak parametru → domyślna wartość dzwoniącego) albo liczbę, albo
-// `null` (wartość nie do przyjęcia → 400 po stronie routingu). Świadomie BEZ górnego
-// sufitu: poprawne wartości zachowują się dokładnie jak dotąd, także te duże.
-function parseWindowParam(params, name, { min }) {
-  const raw = params.get(name);
-  if (raw === null || raw === '') return undefined;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= min ? value : null;
-}
-
-// Lista runów — JEDNO ciało dla `/api/runs` i wariantu z ukośnikiem na końcu. Dwie kopie
-// rozjechały się już raz: wariant z ukośnikiem nie znał filtra `status`, więc ten sam adres
-// z `/` cicho zwracał listę bez filtrowania.
-function handleRunsList(res, params) {
-  const limit = parseWindowParam(params, 'limit', { min: 1 });
-  if (limit === null) return error(res, 'Invalid limit');
-  const offset = parseWindowParam(params, 'offset', { min: 0 });
-  if (offset === null) return error(res, 'Invalid offset');
-  const job_id = parseJobIdParam(params);
-  if (job_id === null) return error(res, 'Invalid job ID');
-  const hideRoutine = params.get('hide_routine') === '1';
-  const fields = params.get('fields') || undefined;
-  // Status z whitelisty: literówka („succes") ma dać 400, nie cichą pustą listę
-  // udającą „nic takiego nie ma". Brak parametru = bez filtra, jak dotąd.
-  const status = params.get('status') || undefined;
-  if (status && !RUN_STATUSES.includes(status)) return error(res, `Invalid status: ${status}`);
-  return json(res, db.getRuns({ limit: limit ?? 50, offset: offset ?? 0, job_id, status, hideRoutine, fields }));
-}
+// === Router API ===
+// Trasy żyją w routes/ (po jednym pliku na obszar). Tu zostaje kompozycja i guard
+// cross-origin: stoi PRZED wszystkimi modułami, więc nowy plik w routes/ dostaje go
+// automatycznie. Kontrakt kolejności guardów pilnuje server.guards.contract.test.js.
+const API_ROUTES = [
+  require('./routes/system'),
+  require('./routes/vps-proxy'),
+  require('./routes/settings'),
+  require('./routes/jobs'),
+  require('./routes/runs'),
+  require('./routes/inbox-members'),
+];
 
 // Jedno miejsce na pytanie „czy ta instancja jest hubem skrzynki" — odpowiedź czytają DWA
 // niezależne konsumenty (panel przez /api/env i guard retencji), a rozjazd kopii dałby panel
@@ -321,7 +166,8 @@ function currentIsInboxHub() {
 }
 
 async function handleApi(req, res) {
-  const { method, path: urlPath, segments, params } = matchRoute(req.method, req.url);
+  const route = matchRoute(req.method, req.url);
+  const { method } = route;
 
   // CSRF: KAŻDA metoda mutująca w /api/* odrzucana, gdy żądanie jest cross-origin.
   // Guard XFF (Tailscale-only) tego nie łapie — fetch z evil.com do http://localhost:7777
@@ -336,440 +182,13 @@ async function handleApi(req, res) {
     return error(res, 'Cross-origin request rejected', 403);
   }
 
-  // GET /api/env — environment info
-  // is_inbox_hub: czy administracja członkami zespołu ma na tej instancji sens. Samo
-  // `webhook_base_url` nie wystarcza — członek z własnym Funnelem (dla webhooków) też je ma,
-  // a jego `inbox.db` jest pusta. Drugi warunek (istnieją członkowie) ratuje hub, na którym
-  // onboarding admina padł: skrzynka istnieje, tylko `INBOX_HUB_URL` nie zdążył się zapisać,
-  // a bez zakładki nie dałoby się tego naprawić z dashboardu.
-  if (method === 'GET' && urlPath === '/api/env') {
-    const isHub = currentIsInboxHub();
-    return json(res, {
-      vps_configured: !!VPS_API_URL,
-      webhook_base_url: WEBHOOK_BASE_URL,
-      is_inbox_hub: isHub,
-      maintenance_window: MAINTENANCE_WINDOW,
-    });
+  const ctx = { keepAwake, resolveUpdateChannel, currentIsInboxHub };
+  for (const routes of API_ROUTES) {
+    if ((await routes.handle(req, res, route, ctx)) !== NOT_HANDLED) return;
   }
-
-  // Proxy /api/vps/* -> VPS instance /api/*
-  if (urlPath.startsWith('/api/vps/')) {
-    const targetPath = '/api/' + urlPath.slice('/api/vps/'.length);
-    const qs = req.url.includes('?') ? '?' + req.url.split('?')[1] : '';
-    return proxyToVps(req, res, targetPath + qs);
-  }
-
-  // GET /api/skills
-  if (method === 'GET' && urlPath === '/api/skills') {
-    return json(res, skills.getAllSkills());
-  }
-
-  // POST /api/settings/notifications/push-to-vps — push server-side (R10): serwer czyta
-  // PEŁNE wartości z własnego state/env i PUT-uje na VPS; sekrety nie przechodzą przez
-  // przeglądarkę, a przycisk w modalu działa też przy pustych polach (GET zwraca maski).
-  if (method === 'POST' && urlPath === '/api/settings/notifications/push-to-vps') {
-    const config = resolveNotifyConfig(db.getState, process.env);
-    const result = await pushNotifySettings({ vpsUrl: VPS_API_URL, settings: buildPushPayload(config) });
-    if (result.ok) return json(res, result);
-    // Statusy spójne z proxyToVps: brak VPS = 503; reszta padów pusha = 502 (bad gateway)
-    const status = result.reason === 'vps_not_configured' ? 503
-      : result.reason === 'nothing_to_push' ? 400 : 502;
-    return json(res, result, status);
-  }
-
-  // GET/PUT /api/settings/notifications — konfiguracja powiadomień w state (env = fallback).
-  // Endpoint objęty guardem 403 XFF jak cały dashboard; na VPS dostępny przez proxy /api/vps/*.
-  if (urlPath === '/api/settings/notifications') {
-    // GET — wyłącznie zamaskowany stan (configured + ostatnie 4 znaki), sekrety nigdy w pełni
-    if (method === 'GET') {
-      const config = resolveNotifyConfig(db.getState, process.env);
-      return json(res, buildMaskedNotifySettings(config));
-    }
-
-    // PUT — whitelist trzech kluczy, tylko stringi; pusty string czyści klucz w state
-    // (fallback env wraca do gry — czyszczenie nie nadpisuje env pustą wartością)
-    if (method === 'PUT') {
-      const body = await parseBody(req);
-      const check = sanitizeNotifySettings(body);
-      if (!check.ok) return error(res, check.error);
-      for (const [key, value] of Object.entries(check.updates)) {
-        db.setState(key, value);
-      }
-      const config = resolveNotifyConfig(db.getState, process.env);
-      return json(res, buildMaskedNotifySettings(config));
-    }
-  }
-
-  // GET/PUT /api/settings/update-channel — stable (domyślny) / beta. Prywatny jak cały
-  // dashboard; PUT za guardem cross-origin. Zmiana kanału czyści cache sprawdzenia.
-  if (urlPath === '/api/settings/update-channel') {
-    if (method === 'PUT') {
-      const body = await parseBody(req);
-      if (!updateChannel.CHANNELS.includes(body.channel)) {
-        return error(res, `channel: oczekiwano jednego z ${updateChannel.CHANNELS.join(', ')}`);
-      }
-      db.setState(updateChannel.STATE_KEY, body.channel);
-      updater.setChannelResolver(resolveUpdateChannel); // czyści cache sprawdzenia
-    }
-    if (method === 'GET' || method === 'PUT') {
-      return json(res, { ...resolveUpdateChannel(), channels: updateChannel.CHANNELS });
-    }
-  }
-
-  // GET/PUT /api/settings/power — keep-awake (always / on_ac / off). Prywatny jak cały
-  // dashboard; PUT za wspólnym guardem cross-origin. Panel w przeglądarce go nie używa
-  // (zamrożony) — to API dla Launchera.
-  if (urlPath === '/api/settings/power') {
-    if (method === 'GET') return json(res, keepAwake.status());
-    if (method === 'PUT') {
-      const body = await parseBody(req);
-      if (!KEEP_AWAKE_MODES.includes(body.keep_awake)) {
-        return error(res, `keep_awake: oczekiwano jednego z ${KEEP_AWAKE_MODES.join(', ')}`);
-      }
-      db.setState(KEEP_AWAKE_STATE_KEY, body.keep_awake);
-      keepAwake.refresh();
-      return json(res, keepAwake.status());
-    }
-  }
-
-  // GET/PUT /api/settings/concurrency — limit równoległych runów (state.max_concurrent).
-  // PRYWATNY (za guardem XFF jak cały dashboard): wartość steruje zużyciem wspólnego okna
-  // planu Claude na TEJ maszynie, więc nie ma powodu, by dało się ją zmienić z internetu.
-  // CSRF: PUT przechodzi przez wspólny guard cross-origin metod mutujących (góra handleApi).
-  if (urlPath === '/api/settings/concurrency') {
-    // GET — wartość rozwiązywana w momencie odczytu (state > default), nie przy require
-    if (method === 'GET') {
-      return json(res, { max_concurrent: scheduler.readMaxConcurrent() });
-    }
-
-    // PUT — walidacja fail-fast PRZED zapisem; wartość trzymamy jako string, bo cała
-    // tabela `state` jest key-value tekstowym (odczyt i tak idzie przez resolveMaxConcurrent).
-    if (method === 'PUT') {
-      const body = await parseBody(req);
-      const check = scheduler.sanitizeMaxConcurrent(body.max_concurrent);
-      if (!check.ok) return error(res, check.error);
-      db.setState(scheduler.MAX_CONCURRENT_STATE_KEY, String(check.value));
-      // Dzwonek do pętli drain (wzorzec z enqueueJob): pętla czeka na Promise.race
-      // aktywnych runów i nie ma okresowego re-picku, więc BEZ tego podniesienie limitu
-      // nie ruszyłoby niczego z kolejki aż do zakończenia któregoś runu (przy timeoucie
-      // 10 min — kilkanaście minut ciszy po kliknięciu „Zapisz").
-      scheduler.processQueue().catch((err) => console.error('[scheduler] processQueue:', err.message));
-      return json(res, { max_concurrent: scheduler.readMaxConcurrent() });
-    }
-  }
-
-  // GET /api/update — stan aktualizacji (lokalna rewizja vs czoło gałęzi na GitHubie).
-  // PRYWATNY jak cały dashboard (za guardem XFF). Odpowiedź NIGDY nie udaje „aktualne":
-  // brak znanej wersji i pad API GitHuba mają własne, rozłączne statusy.
-  if (method === 'GET' && urlPath === '/api/update') {
-    const out = await updater.handleUpdateRequest({ method: 'GET' });
-    return json(res, out.body, out.status);
-  }
-
-  // POST /api/update — uruchomienie aktualizacji. Mutujące, więc objęte wspólnym guardem
-  // cross-origin z góry handleApi: to zdalne pobranie kodu z GitHuba + restart daemona,
-  // czyli najgroźniejszy endpoint w całym API (guard XFF sam by tego nie złapał).
-  // Rewizję bierzemy ze ŚWIEŻEGO sprawdzenia, nie z body — klient nie decyduje, co się instaluje.
-  // Ciało żądania świadomie NIE jest czytane: cała decyzja („czy jest co instalować"
-  // i „jaka rewizja") powstaje po stronie serwera. Drugi klik przy trwającej
-  // aktualizacji dostaje 409 z serwerowej flagi — blokada w przeglądarce znika po
-  // odświeżeniu strony, a dwa równoległe instalatory podmieniałyby katalog z bazą naraz.
-  if (method === 'POST' && urlPath === '/api/update') {
-    const out = await updater.handleUpdateRequest({ method: 'POST' });
-    return json(res, out.body, out.status);
-  }
-
-  // GET /api/status
-  if (method === 'GET' && urlPath === '/api/status') {
-    // Równoległość (R2): pełna lista biegnących runów. `current_run` zostaje jako pierwszy
-    // element — dashboard i skill /puls czytają je osobno i aktualizują się w innym tempie
-    // (parytet surface API). Jedno źródło (getRunningRuns) zamiast getCurrentRun, żeby oba
-    // pola nie mogły pokazać dwóch różnych stanów z dwóch odczytów.
-    const currentRuns = db.getRunningRuns();
-    const currentRun = currentRuns[0] || null;
-    const queued = db.getQueuedRuns();
-    const allJobs = db.getAllJobs();
-    const autostart = platform.getStatus();
-    const todayStats = db.getTodayRunStats();
-    // Statbar pomija joby rutynowe (np. inbox sync co minutę) — nie zdominują "Następne".
-    const next = computeNextRun(allJobs.filter(j => !j.routine), scheduler.getNextRun);
-
-    return json(res, {
-      uptime: process.uptime(),
-      // Katalog instalacji tego procesu: od momentu, gdy user wybiera katalog, na jednej
-      // maszynie potrafią stać DWIE instalacje. Bez tego pola setup.mjs nie odróżnia
-      // własnego re-runu od cudzej instancji na tym samym porcie i adoptuje obcy proces.
-      repo_dir: __dirname,
-      // PID procesu: setup przy przejściu na autostart systemowy zatrzymuje serwer tej
-      // instalacji uruchomiony po staremu, zanim launchd/Harmonogram postawi nowy.
-      pid: process.pid,
-      // Wersja zainstalowanego kodu (rewizja + data pobrania + źródło). Czytana z pliku
-      // pisanego przez instalator, nie z gita — instalacja zipowa/tarballowa nie ma repo.
-      // Odczyt nie rzuca: brak pliku (stara instalacja) daje `unknown`, /api/status żyje dalej.
-      version: getInstallVersion(),
-      // Adres VPS w DWÓCH wartościach: ta w pamięci procesu (config.js czyta env RAZ przy
-      // require) i ta utrwalona przez instalator (odczyt w CZASIE ŻĄDANIA — wzorzec
-      // notify-config.js). Rozjazd = serwer proxuje pod stary adres, bo env nie propaguje się
-      // do żyjących procesów; bez tego pola diagnoza kosztuje godzinę (R7).
-      vps_url: describeEnvUsage({
-        inUse: VPS_API_URL,
-        // Odczyt CACHOWANY (TTL w lib/persisted-env): panel bije w /api/status co 3 s, a na
-        // Windowsie goły odczyt to spawn PowerShella blokujący pętlę zdarzeń.
-        persisted: readPersistedEnvCached('CLAUDE_CRON_VPS_URL'),
-      }),
-      current_run: currentRun,
-      current_runs: currentRuns,
-      queue_length: queued.length,
-      total_jobs: allJobs.length,
-      enabled_jobs: allJobs.filter(j => j.enabled).length,
-      today_success: todayStats.success,
-      today_failed: todayStats.failed,
-      next,
-      autostart,
-      keep_awake: keepAwake.status(),
-    });
-  }
-
-  // GET /api/jobs
-  if (method === 'GET' && urlPath === '/api/jobs') {
-    const jobs = db.getAllJobs();
-    // Enrich with next_run
-    const enriched = jobs.map(j => ({
-      ...j,
-      next_run: scheduler.getNextRun(j.id),
-    }));
-    return json(res, enriched);
-  }
-
-  // POST /api/jobs
-  if (method === 'POST' && urlPath === '/api/jobs') {
-    const body = await parseBody(req);
-    if (!body.name) {
-      return error(res, 'name is required');
-    }
-    const jobType = body.job_type || 'claude';
-    if (jobType === 'script') {
-      if (!body.command) return error(res, 'command is required for script jobs');
-    } else if (!body.skill_name && !body.arguments) {
-      return error(res, 'skill_name or arguments (prompt) is required');
-    }
-    const job = db.createJob(body);
-    scheduler.scheduleJob(job);
-    // next_run jak w GET/PUT — bez tego klient musiałby dopytać drugim zapytaniem.
-    return json(res, { ...job, next_run: scheduler.getNextRun(job.id) }, 201);
-  }
-
-  // Routes with :id — /api/jobs/:id
-  if (segments[0] === 'api' && segments[1] === 'jobs' && segments[2]) {
-    const id = parseInt(segments[2], 10);
-    if (isNaN(id)) return error(res, 'Invalid job ID');
-
-    // POST /api/jobs/:id/trigger
-    if (method === 'POST' && segments[3] === 'trigger') {
-      const job = db.getJob(id);
-      if (!job) return error(res, 'Job not found', 404);
-      const run = scheduler.enqueueJob(id, 'manual');
-      return json(res, run);
-    }
-
-    // POST /api/jobs/:id/webhook — generate/regenerate webhook token
-    if (method === 'POST' && segments[3] === 'webhook') {
-      const job = db.getJob(id);
-      if (!job) return error(res, 'Job not found', 404);
-      const token = randomUUID();
-      const updated = db.setWebhookToken(id, token);
-      return json(res, updated);
-    }
-
-    // DELETE /api/jobs/:id/webhook — remove webhook token
-    if (method === 'DELETE' && segments[3] === 'webhook') {
-      const job = db.getJob(id);
-      if (!job) return error(res, 'Job not found', 404);
-      const updated = db.clearWebhookToken(id);
-      return json(res, updated);
-    }
-
-    // POST /api/jobs/:id/toggle
-    if (method === 'POST' && segments[3] === 'toggle') {
-      const job = db.toggleJob(id);
-      if (!job) return error(res, 'Job not found', 404);
-      scheduler.scheduleJob(job);
-      return json(res, { ...job, next_run: scheduler.getNextRun(job.id) });
-    }
-
-    // GET /api/jobs/:id
-    if (method === 'GET' && !segments[3]) {
-      const job = db.getJob(id);
-      if (!job) return error(res, 'Job not found', 404);
-      return json(res, { ...job, next_run: scheduler.getNextRun(job.id) });
-    }
-
-    // PUT /api/jobs/:id
-    if (method === 'PUT' && !segments[3]) {
-      const body = await parseBody(req);
-      const job = db.updateJob(id, body);
-      if (!job) return error(res, 'Job not found', 404);
-      scheduler.scheduleJob(job);
-      return json(res, { ...job, next_run: scheduler.getNextRun(job.id) });
-    }
-
-    // DELETE /api/jobs/:id
-    if (method === 'DELETE' && !segments[3]) {
-      scheduler.unscheduleJob(id);
-      db.deleteJob(id);
-      return json(res, { ok: true });
-    }
-  }
-
-  // GET /api/runs — `fields=meta` (opt-in) zwraca wiersze bez stdout/stderr/webhook_payload.
-  if (method === 'GET' && urlPath === '/api/runs') {
-    return handleRunsList(res, params);
-  }
-
-  // GET /api/runs/current
-  // To samo źródło co `current_run` w /api/status: `getCurrentRun()` ma `LIMIT 1` BEZ
-  // `ORDER BY`, więc przy dwóch biegnących runach SQLite mógł zwrócić tu inny wiersz niż
-  // status — dashboard i skill /puls pokazywały wtedy dwa różne „bieżące" zadania.
-  if (method === 'GET' && urlPath === '/api/runs/current') {
-    return json(res, db.getRunningRuns()[0] || null);
-  }
-
-  // POST /api/runs/current/kill — shim sprzed równoległości (dashboard, skill /puls).
-  // 0 aktywnych → dzisiejsza odpowiedź { killed: false }; 1 → kill; >1 → 409 z listą
-  // aktywnych runów. Świadomie ZERO zgadywania, który ubić — losowy strzał zabiłby
-  // cudzy run, a klient nie miałby jak tego zauważyć. 409 = „doprecyzuj przez
-  // POST /api/runs/:id/kill".
-  if (method === 'POST' && urlPath === '/api/runs/current/kill') {
-    const killed = executor.killCurrent();
-    if (killed === null) {
-      return json(res, {
-        error: 'Kilka runów biegnie równolegle — wskaż konkretny run (POST /api/runs/:id/kill)',
-        current_runs: db.getRunningRuns(),
-      }, 409);
-    }
-    return json(res, { killed });
-  }
-
-  // POST /api/runs/:id/kill — kill KONKRETNEGO runu (R6). MUSI stać PO matcherze
-  // /api/runs/current/kill: 'current' nie jest liczbą, więc trafiłby tu na 400.
-  if (method === 'POST' && segments[0] === 'api' && segments[1] === 'runs' && segments[3] === 'kill') {
-    const runId = parseInt(segments[2], 10);
-    if (isNaN(runId)) return error(res, 'Invalid run ID');
-
-    // Świeży odczyt z DB wyłącznie po to, żeby odróżnić „run nie istnieje" (404) od
-    // „istnieje, ale już nie biegnie" (200 killed:false) — getRunWithPayload to jedyny
-    // getter pojedynczego runu, payload jest tu produktem ubocznym i nie wychodzi na zewnątrz.
-    if (!db.getRunWithPayload(runId)) return error(res, 'Run not found', 404);
-
-    // killed:false = run nie jest aktywny (skończył się sekundę wcześniej albo stoi
-    // w kolejce). To NIE jest błąd klienta — stan zmienił się między odczytem a kliknięciem,
-    // więc oddajemy 200 z prawdą o wyniku zamiast udawać, że żądanie było niepoprawne.
-    const killed = executor.killRun(runId);
-    return json(res, { killed });
-  }
-
-  // GET /api/runs/recent?per_job=N — N ostatnich runów per job (sparkline + ostatni run).
-  // MUSI być przed ogólnym matcherem segments[1]==='runs' poniżej, inaczej zostanie złapany.
-  if (method === 'GET' && urlPath === '/api/runs/recent') {
-    const perJob = params.get('per_job');
-    return json(res, db.getRecentRunsPerJob(perJob));
-  }
-
-  // GET /api/runs/stats?job_id=&hide_routine=1 — liczniki runów per status (pill-e filtra
-  // w historii). Ta sama uwaga o kolejności co przy /recent: literał musi stać przed
-  // matcherem /api/runs/:id, bo 'stats' nie jest liczbą.
-  if (method === 'GET' && urlPath === '/api/runs/stats') {
-    const job_id = parseJobIdParam(params);
-    if (job_id === null) return error(res, 'Invalid job ID');
-    const hideRoutine = params.get('hide_routine') === '1';
-    return json(res, db.getRunStatusCounts({ job_id, hideRoutine }));
-  }
-
-  // GET /api/runs/:id — pełny wiersz JEDNEGO runu (z logami), do lazy-loadu w historii.
-  // MUSI stać PO literałach /api/runs/current i /api/runs/recent (nie są liczbami, więc
-  // parseInt dałby tu NaN → 400 zamiast ich odpowiedzi) i PRZED ogólnym matcherem niżej,
-  // który łapie każdy GET /api/runs/* i zwracał na to listę.
-  if (method === 'GET' && segments[0] === 'api' && segments[1] === 'runs' && segments[2] && !segments[3]) {
-    const runId = parseInt(segments[2], 10);
-    if (isNaN(runId)) return error(res, 'Invalid run ID');
-    const run = db.getRunWithPayload(runId);
-    if (!run) return error(res, 'Run not found', 404);
-    return json(res, run);
-  }
-
-  // /api/runs z ukośnikiem na końcu — to samo ciało co wyżej, żeby filtry działały tak samo.
-  // `segments.length === 2` jest tu istotne: bez tego warunek łapie KAŻDY ogon (np.
-  // /api/runs/123/extra) i odpowiada listą runów zamiast 404, czyli literówka w adresie
-  // wygląda jak poprawne zapytanie. Oba prawidłowe warianty — z ukośnikiem i bez — mają
-  // po odfiltrowaniu pustych segmentów dokładnie dwa.
-  if (method === 'GET' && segments.length === 2 && segments[0] === 'api' && segments[1] === 'runs') {
-    return handleRunsList(res, params);
-  }
-
-  // === Inbox (Team OS Hub) — administracja członkami ===
-  // PRYWATNE: za guardem XFF (jak cały /api/*) → dostępne wyłącznie przez Tailscale.
-  // Request z Funnela (X-Forwarded-For) nigdy tu nie dotrze — guard zwraca 403 wcześniej.
-  // CSRF: te endpointy zwracają/obsługują sekrety (token, invite_code), a XFF nie chroni
-  // przed żądaniem z evil.com do localhost. Odrzucamy cross-origin PRZED dotknięciem DB.
-  if (segments[0] === 'api' && segments[1] === 'inbox' && segments[2] === 'members') {
-    if (isCrossOriginRequest(req)) {
-      return error(res, 'Cross-origin request rejected', 403);
-    }
-  }
-
-  // GET /api/inbox/members — lista z tokenami MASKOWANYMI (nigdy pełny token)
-  if (method === 'GET' && urlPath === '/api/inbox/members') {
-    const members = inboxDb.listMembers().map((m) => ({
-      id: m.id,
-      name: m.name,
-      token_masked: maskMemberToken(m.token),
-      created_at: m.created_at,
-    }));
-    return json(res, members);
-  }
-
-  // POST /api/inbox/members — dodanie członka. Zwraca PEŁNY token + gotowy kod
-  // zaproszenia JEDNORAZOWO (GET już go zamaskuje). Funnel-URL z WEBHOOK_BASE_URL.
-  if (method === 'POST' && urlPath === '/api/inbox/members') {
-    // Guard: bez skonfigurowanego Funnela kod zaproszenia byłby bezużyteczny.
-    // Fail fast PRZED utworzeniem członka (nie zostawiamy osieroconego wpisu) —
-    // learned pattern „potwierdzaj stan faktyczny, nie cichy sukces".
-    if (!WEBHOOK_BASE_URL) {
-      return error(res, 'Funnel URL not configured (set WEBHOOK_BASE_URL) — invite code cannot be built', 503);
-    }
-    const body = await parseBody(req);
-    if (!body.name || typeof body.name !== 'string') {
-      return error(res, 'name is required');
-    }
-    let member;
-    try {
-      member = inboxDb.addMember(body.name);
-    } catch (e) {
-      if (e instanceof inboxDb.InboxDbError) return error(res, e.message, 409);
-      throw e;
-    }
-    return json(res, {
-      id: member.id,
-      name: member.name,
-      token: member.token, // pełny token — jednorazowo, GET zwróci maskę
-      invite_code: buildInviteCode(WEBHOOK_BASE_URL, member.token),
-      created_at: member.created_at,
-    }, 201);
-  }
-
-  // DELETE /api/inbox/members/:id — odwołanie członka (skasowanie tokenu)
-  if (segments[0] === 'api' && segments[1] === 'inbox' && segments[2] === 'members' && segments[3]) {
-    const id = parseInt(segments[3], 10);
-    if (isNaN(id)) return error(res, 'Invalid member ID');
-    if (method === 'DELETE') {
-      const removed = inboxDb.revokeMember(id);
-      if (!removed) return error(res, 'Member not found', 404);
-      return json(res, { ok: true });
-    }
-  }
-
   error(res, 'Not found', 404);
 }
+
 
 // === Webhook handler ===
 
