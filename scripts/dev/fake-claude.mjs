@@ -16,16 +16,19 @@ const shouldFail = prompt.includes('[atrapa:fail]');
 const sleepSeconds = sleepMatch ? Number(sleepMatch[1]) : 1;
 const answer = answerMatch ? answerMatch[1] : `[atrapa] wykonano: ${prompt.slice(0, 80)}`;
 const sessionId = `atrapa-${Date.now()}`;
+// Jak prawdziwe CLI: init podaje model z `--model` (test modelu per rutyna to sprawdza).
+const modelIndex = args.indexOf('--model');
+const model = modelIndex >= 0 ? String(args[modelIndex + 1]) : 'atrapa';
 
 function emit(entry) {
   process.stdout.write(`${JSON.stringify(entry)}\n`);
 }
 
-emit({ type: 'system', subtype: 'init', session_id: sessionId, model: 'atrapa', tools: [] });
+emit({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: [] });
 emit({
   type: 'assistant',
   session_id: sessionId,
-  message: { model: 'atrapa', role: 'assistant', content: [{ type: 'text', text: answer }] },
+  message: { model, role: 'assistant', content: [{ type: 'text', text: answer }] },
 });
 
 setTimeout(() => {
