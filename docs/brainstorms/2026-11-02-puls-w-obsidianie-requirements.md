@@ -1,6 +1,6 @@
 # Puls w Obsidianie (Launcher + claude-cron)
 
-Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Kacpra 02.11.2026, powstał z analizy OpenBota (github.com/openbot-hub/openbot, v0.58.0). Uzupełniony 03.11.2026 o ustalenia z roastu, pomysły z Rerun (github.com/rerun-build/rerun) i listę zagrożeń. Kodu jeszcze nie ruszamy.
+Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Kacpra 02.11.2026, powstał z analizy OpenBota (github.com/openbot-hub/openbot, v0.58.0). Uzupełniony 03.11.2026 o ustalenia z roastu, pomysły z Rerun (github.com/rerun-build/rerun) i listę zagrożeń. **Przegląd 20.12.2026**: oba repozytoria przejrzane ponownie (OpenBot v0.92.0, Rerun v0.43.0) razem z changelogiem i dokumentacją Claude Code; zmiany planu opisuje sekcja „Przegląd 20.12”, a poprawione miejsca w tekście mają dopisek *(20.12)*. Kodu jeszcze nie ruszamy.
 
 > **Zasada nadrzędna: żadna obecna funkcja Pulsa nie wypada.** Launcher dostaje wszystko, co ma dziś dashboard, plus nowe funkcje z tego dokumentu. Licencje: OpenBot to PolyForm Noncommercial, Rerun to AGPL-3.0, więc z obu bierzemy **pomysły, nie kod**.
 
@@ -28,14 +28,14 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 6. **Updater wie, kto zarządza procesem.** Pod launchd / Harmonogramem zadań tylko kończy proces (albo `launchctl kickstart -k`), a start zostawia systemowi. Dziś sam podnosi serwer przez `exec`, co przy `KeepAlive` dałoby wyścig o port.
 7. **Przycisk „Zainstaluj Pulsa” instaluje SHA przypięte do wydania Launchera** (to, z którym przeszło smoke). Instalator nie trafia do linii komend (`irm | iex` / `curl | bash`): Launcher zapisuje skrypt do pliku i odpala go przez `-File` / `bash <plik>`; każdy `spawn` w try/catch z komunikatem dla człowieka.
 8. **Kanał aktualizacji `stable`.** `main` zostaje gałęzią roboczą (mergują do niej różne sesje). Na `stable` trafia sprawdzone SHA przez świadomy fast-forward. Updater, cron na serwerze i przypięcia Launchera biorą wersje tylko ze `stable`. Istniejące klony trzeba raz przełączyć (updater robi `git pull --ff-only` na bieżącej gałęzi, nie na `REPO_REF`). OpenBot ma to samo: Ustawienia → Aktualizacje → kanał „Stabilny”.
-9. **Negocjacja możliwości.** `/api/status` zwraca `capabilities[]` (wzór: `/health` w Rerun), a Launcher ukrywa to, czego dana instancja nie umie, zamiast się wywracać. Instancja bez tego pola = zestaw bazowy.
+9. **Negocjacja możliwości.** `/api/status` zwraca `capabilities[]` (wzór: `/health` w Rerun), a Launcher ukrywa to, czego dana instancja nie umie, zamiast się wywracać. Instancja bez tego pola = zestaw bazowy. *(20.12)* Przy ponownym sprawdzaniu Launcher trzyma ostatnią znaną listę do czasu nowej odpowiedzi, nie czyści jej wcześniej (OpenBot miał przez to fałszywe „nieobsługiwane” przy wolnym serwerze).
 
 ## Ekrany
 
 - **Rutyny**: lista + formularz wzorowany na OpenBocie: przełącznik Aktywna, Nazwa, „Kiedy uruchamiać” z zakładkami Harmonogram / Webhook, wybór klikami (Codziennie / w dni robocze / co tydzień + godzina) z opisem zdaniem („W dni robocze o 8:30”), cron jako opcja zaawansowana, **wybór skilla** (jak dziś) i Instrukcja, podpowiedź o cichej rutynie, „Gdy konto osiągnie limit” (zaczekaj do resetu / pomiń), „Gdy komputer był wyłączony w zaplanowanym czasie” (uruchom po starcie / pomiń; z dopiskiem, że uśpienie tej opcji nie dotyczy), przycisk **„Uruchom test”** (ręczny test nigdy nie jest cichy).
 - **Harmonogram**: kalendarz miesiąca z rutynami; przy każdym przebiegu jednolinijkowa notatka z wyniku („skrzynka pusta”). Pusty stan z przyciskiem „Utwórz rutynę”.
 - **Użycie**: koszt dzienny, sumy, podział na rutynę / model / dzień. Koszt przy subskrypcji podpisany jako „równowartość API”, obok tokeny. Do tego **pule limitów konta**: okno 5 h, tygodniowe i tygodniowe per model, z czasem resetu i godziną odczytu.
-- **Historia**: statusy jak w OpenBocie: Czeka, Pracuje, Wymaga uwagi, Udany, Nieudany, Przerwany, Anulowany oraz zbiorcze „Pominięto N przebiegów (od–do): komputer był wyłączony”, „Uruchomiono z opóźnieniem”. Przycisk **„Przerwij”** przy trwającym przebiegu.
+- **Historia**: statusy jak w OpenBocie: Czeka, Pracuje, Wymaga uwagi, Udany, Nieudany, Przerwany, Anulowany oraz zbiorcze „Pominięto N przebiegów (od–do)” z powodem, „Uruchomiono z opóźnieniem”. *(20.12)* Powód piszemy tylko, gdy Puls go zna (poprzedni przebieg jeszcze trwał, limit konta, aktualizacja). Gdy nie zna, wpis mówi „nie uruchomiono o zaplanowanej porze”, a nie „komputer był wyłączony” (OpenBot wycofał ten tekst, bo timer staje też przy włączonym komputerze). Przycisk **„Przerwij”** przy trwającym przebiegu.
 - **Ustawienia**: powiadomienia, skrzynka zespołu, serwer, **ile rutyn naraz**, **aktualizacje** (przycisk „Zaktualizuj”, stan kanału), **zasilanie** (keep-awake, także na baterii).
 
 ### Parzystość z dashboardem
@@ -72,13 +72,26 @@ Każda funkcja dzisiejszego panelu w przeglądarce ma swoje miejsce w Launcherze
 | 13 | Kopiuj diagnostykę + „Sprawdzam Twój komputer” | endpoint diagnostyczny (bez tokenów, `~/.claude` i treści) | Szybsza pomoc kursantom |
 | 14 | Parzystość z dashboardem | po stronie Pulsa nic, API istnieje | Ekrany w Launcherze |
 | 15 | Pule limitów konta | ten sam parser co #6/#9; ostatni odczyt okien w `state` | Widok zużycia okien 5 h / tydzień / tydzień per model |
+| 16 | Skrypt sprawdzający przed przebiegiem *(20.12)* | nowa kolumna `check_script` w `jobs`, scheduler | Rutyna „nic nowego” nie zużywa limitu konta |
+| 17 | Dokończenie przebiegu przerwanego restartem *(20.12)* | `reapOrphanedRuns`, scheduler | Rutyna przerwana aktualizacją albo awarią nie przepada do następnego dnia |
 
 ### Szczegóły wybranych funkcji
 
-- **#7 Ciche rutyny** (wzór: `routine-quiet-runs.ts` w OpenBocie): marker liczy się tylko jako **cała** odpowiedź po `trim()`; marker wpisuje użytkownik w instrukcję, Puls nic nie dokleja do promptu; ręczny „Uruchom test” nigdy nie jest cichy; ciche przebiegi zawsze widoczne w Historii (zwinięte).
-- **#9 Limit konta** (wzór: `claude-client.ts` w OpenBocie, `provider-errors.ts` w Rerun): w `stream-json` przychodzi `rate_limit_event` z `rate_limit_info.status === "rejected"` i `resetsAt` (sekundy epoch) oraz wiadomość `assistant` z `error: "rate_limit"`. Odróżniamy limit planu (resetuje się → czekamy) od wyczerpanego salda (nie resetuje się → błąd). Zapas: rozpoznanie z tekstu („You've hit your session limit · resets 3pm”) i stały kod błędu w `runs`.
-- **#10 Pominięte przebiegi**: jeden zbiorczy wpis (od, do, liczba), jak w OpenBocie. Znacznik „odpalone” zapisywany **przed** startem przebiegu (wzór: Rerun `runtime/scheduler.ts`), żeby rutyna padająca przy przygotowaniu nie odpalała się co tick.
-- **#11 Aktualizacja w przerwie** (wzór: `idle-restart.ts` w OpenBocie): przy synchronizacji skrzynki co minutę i `max_concurrent > 1` przerwa może nie nadejść, więc czekając na restart **wstrzymujemy nowe przebiegi**, zapisujemy okno wstrzymania, a po restarcie zaległe z tego okna odpalają się raz. Górny limit czekania, po nim rezygnacja i ponowna próba.
+- **#7 Ciche rutyny** (wzór: `routine-quiet-runs.ts` w OpenBocie): marker liczy się tylko jako **cała** odpowiedź po `trim()`; marker wpisuje użytkownik w instrukcję, Puls nic nie dokleja do promptu; ręczny „Uruchom test” nigdy nie jest cichy; ciche przebiegi zawsze widoczne w Historii (zwinięte). *(20.12)* Modele piszą czasem podróbki markera (`[NO_UPDATE]`, `(no update)`, `[[]]`). OpenBot zwija je tylko, gdy cała odpowiedź ma kształt markera (nawiasy, najwyżej 24 znaki); zwykłe krótkie zdanie, np. „Brak odpowiedzi.”, zostaje raportem. Rutyny skryptowe (`job_type: 'script'`) powiadamiają domyślnie tylko o porażce (tak robi Rerun).
+- **#9 Limit konta** (wzór: `claude-client.ts` w OpenBocie, `provider-errors.ts` w Rerun): w `stream-json` przychodzi `rate_limit_event` z `rate_limit_info.status === "rejected"` i `resetsAt` (sekundy epoch) oraz wiadomość `assistant` z `error: "rate_limit"`. Odróżniamy limit planu (resetuje się → czekamy) od wyczerpanego salda (nie resetuje się → błąd). Zapas: rozpoznanie z tekstu („You've hit your session limit · resets 3pm”) i stały kod błędu w `runs`. *(20.12)* Uzupełnienia:
+  - **Jedna bramka dla każdego wejścia.** Rerun miał błąd: harmonogram czekał na limit, a webhook startował na wyczerpanym planie. U nas cron, webhook i zaległe po wybudzeniu przechodzą przez tę samą bramkę w `lib/run-holds.js`; tylko ręczny „Uruchom test” może ją ominąć, z ostrzeżeniem.
+  - **Zwolnienie tylko na dowód.** Wstrzymanie kończy się po `resetsAt` albo po przebiegu, który **zaczął się po** wstrzymaniu i przeszedł. Przebieg rozpoczęty przed limitem, który akurat się skończył, niczego nie dowodzi (OpenBot wracał przez to za wcześnie i od razu dostawał odmowę).
+  - **Okno tygodniowe** to `seven_day` (w Claude Code „Current week (all models)”), a limity per model przychodzą w `model_scoped`. Nie używamy `seven_day_opus`: OpenBot pokazywał przez to Opusa z 0% przy działających zapytaniach.
+  - **Sygnały częściowo udokumentowane.** Dokumentacja Claude Code opisuje teraz kategorie `error` (`rate_limit`, `billing_error`, `authentication_failed`…), teksty komunikatów limitu i zdarzenie `system/api_retry`. Przy `CLAUDE_CODE_RETRY_WATCHDOG=1` CLI samo czeka na reset i wysyła w `api_retry` pole `usage_limit.resets_at` (od v2.1.348). Watchdoga **nie włączamy** w rutynach: trzymałby proces i miejsce w `max_concurrent` godzinami. Wstrzymanie zostaje po stronie Pulsa.
+  - **Wznowienie zamiast powtórki** (Rerun, `limit_resumes`): przebieg przerwany limitem w połowie można po resecie kontynuować przez `claude -p --resume <session_id>`, zamiast zaczynać od zera. Patrz „Otwarte”.
+- **#10 Pominięte przebiegi**: jeden zbiorczy wpis (od, do, liczba), jak w OpenBocie. *(20.12)* Wpis dostaje też pominięcie z powodu wciąż trwającego poprzedniego przebiegu i z powodu limitu, a skleja się tylko z bezpośrednio poprzednim pominięciem z tego samego powodu (OpenBot `769e1bccd`). Znacznik „odpalone” zapisywany **przed** startem przebiegu (wzór: Rerun `runtime/scheduler.ts`), żeby rutyna padająca przy przygotowaniu nie odpalała się co tick.
+- **#11 Aktualizacja w przerwie** (wzór: `idle-restart.ts` w OpenBocie) *(20.12, zmienione)*: poprzednia wersja planu wstrzymywała nowe przebiegi już na czas czekania na przerwę. OpenBot zrobił dokładnie to i wycofał (`bc2c408d8`): przy ciągłej pracy żadna rutyna nie ruszyła aż do ręcznego anulowania. Nowa wersja:
+  - Czekanie na przerwę **nie wstrzymuje** rutyn. Przerwa = `/api/status` nie pokazuje żadnego trwającego przebiegu (wzór: Rerun `f7c1d639`, 10 minut czekania).
+  - Wstrzymanie zaczyna się dopiero przy faktycznym restarcie i jest zapisane w `state`. Rutyna, która wypadła w tym oknie, odpala się raz po starcie, o ile restart trwał najwyżej 30 minut; dłuższa przerwa idzie zwykłą polityką przegapionych przebiegów.
+  - Przy oknie „czekam na przerwę” przycisk **„Zrestartuj teraz”** z ostrzeżeniem, że trwające przebiegi zostaną przerwane (OpenBot `44bd8cff3`). Bez niego aktualizacja mogła czekać bez końca.
+  - Po górnym limicie czekania: rezygnacja i ponowna próba przy następnym sprawdzeniu, nie wymuszony restart.
+- **#16 Skrypt sprawdzający przed przebiegiem** *(20.12, nowe)*, wzór: OpenBot `66ec3741f` (routine check scripts) i Rerun (rutyna-komenda bez modelu). Rutyna Claude może mieć krótki skrypt, który Puls odpala przed zaplanowanym przebiegiem. Gdy ostatnia linia wyjścia to `{"wakeAgent": false}`, przebieg kończy się bez wywołania modelu, jako cichy wpis w Historii. Każdy inny wynik, błąd, przekroczony czas albo brak skryptu = przebieg normalny. Ręczny test i webhooki skryptu nie używają. Dla rutyn typu „sprawdź skrzynkę co 15 minut” oszczędza to limit konta, który dziś idzie na odpowiedź „nic nowego”. Skrypt uruchamiamy tą samą ścieżką co `job_type: 'script'`.
+- **#17 Dokończenie przebiegu przerwanego restartem** *(20.12, nowe)*, wzór: OpenBot `940088152`. Dziś `reapOrphanedRuns()` oznacza taki przebieg jako `killed` i na tym koniec. Dla rutyn z „Uruchom po starcie” Puls raz ponawia przebieg po restarcie, z dopiskiem w prompcie „sprawdź, co już zrobiłeś, zanim zrobisz to ponownie”. Drugi restart tego samego przebiegu nie daje trzeciej próby. Nie dotyczy testów, webhooków, rutyn skryptowych i rutyn edytowanych w trakcie przebiegu.
 - **#15 Pule limitów**: źródło wyłącznie pasywne (okna `five_hour`, `seven_day` i per model z `rate_limit_event` każdego przebiegu). Aktywny odczyt przez eksperymentalne API SDK pomijamy. Pula jest wspólna dla całego konta (Claude Code kursanta, lokalny Puls, serwer), więc Launcher pokazuje najświeższy odczyt z instancji z godziną, nie sumę.
 
 ## Refaktor
@@ -125,8 +138,9 @@ Co trzeba dopisać w `claude-cron`:
 
 | Projekt | Link | Przeglądana wersja | Licencja | Po co |
 |---|---|---|---|---|
-| OpenBot | https://github.com/openbot-hub/openbot | [`0521634`](https://github.com/openbot-hub/openbot/tree/0521634) z 02.11.2026 (spec zaczęty na v0.58.0; repo wcześniej pod adresem `nightly-labs/openbot`) | PolyForm Noncommercial 1.0.0 | ekrany, formularz rutyny, limity konta, restart w przerwie |
-| Rerun | https://github.com/rerun-build/rerun | [`a6d63a4`](https://github.com/rerun-build/rerun/tree/a6d63a4) z 02.11.2026 | AGPL-3.0 | powiadomienia o awariach, rollback, kody błędów, diagnostyka |
+| OpenBot | https://github.com/openbot-hub/openbot | spec zaczęty na `v0.58.0` (01.11.2026; repo wcześniej pod adresem `nightly-labs/openbot`). *(20.12)* Commita `0521634` nie ma już w historii repo, link nie działa; punktem odniesienia jest tag. Przegląd: [`036fa61`](https://github.com/openbot-hub/openbot/tree/036fa61f8) z 20.12.2026 (v0.92.0 + 134) | PolyForm Noncommercial 1.0.0 | ekrany, formularz rutyny, limity konta, restart w przerwie |
+| Rerun | https://github.com/rerun-build/rerun | [`a6d63a4`](https://github.com/rerun-build/rerun/tree/a6d63a4) z 02.11.2026; przegląd [`74363f1`](https://github.com/rerun-build/rerun/tree/74363f16) z 19.12.2026 (v0.43.0 + 19) | AGPL-3.0 | powiadomienia o awariach, rollback, kody błędów, diagnostyka |
+| Claude Code | [CHANGELOG](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), dokumentacja [headless](https://code.claude.com/docs/en/headless), [errors](https://code.claude.com/docs/en/errors), [env-vars](https://code.claude.com/docs/en/env-vars) | v2.1.353 z 20.12.2026 | — | pola `stream-json`, limity, `--resume` |
 | Chromium | [power_save_blocker_win.cc](https://github.com/chromium/chromium/blob/main/services/device/wake_lock/power_save_blocker/power_save_blocker_win.cc) | `main` z 02.11.2026 | BSD-3-Clause | blokada usypiania na Windowsie (Power Request API) |
 
 ### OpenBot
@@ -148,7 +162,10 @@ Co trzeba dopisać w `claude-cron`:
 | Zwijanie powtórek tylko dla crona, webhook zawsze nowy | `apps/engine/src/runtime/scheduler.ts`, `trigger-runner.ts` | scheduler |
 | Jedno miejsce kończące przebieg, osierocone z powodem „restart” | `apps/engine/src/runtime/loop.ts`, `reconcile.ts` | #11 |
 | Stałe kody błędów z tekstu CLI | `apps/engine/src/runtime/provider-errors.ts` | #9 (zapas) |
-| Incydenty w powiadomieniach (pierwsza porażka, wyciszenie, „działa znowu”) | `apps/ui/lib/notifications/incidents.ts` | powiadomienia |
+| Incydenty w powiadomieniach (pierwsza porażka, wyciszenie, „działa znowu”) | `apps/ui/lib/notifications/incidents.ts` | powiadomienia. *(20.12)* Rerun zawęził to dalej: o awarii danego agenta mail idzie tylko za pierwszym razem i najwyżej raz w tygodniu; osobno alert przy serii porażek jednej rutyny |
+| *(20.12)* Pauza przy limicie i wznowienie rozmowy po resecie | `limit_resumes` w bazie silnika, commit `14e9e1b3` | #9 (opcja) |
+| *(20.12)* Rutyna-komenda bez modelu, powiadomienie tylko o porażce | commit `cb34205c` | #7, #16 |
+| *(20.12)* Aktualizacja czeka, aż `/health` nie pokaże żadnego przebiegu (max 10 min, `--force`) | commit `f7c1d639` | #11 |
 | Tytuł i „nic do zgłoszenia” po fakcie (wywołanie Haiku) | `apps/ui/lib/ai/generate-run-title.ts` | #8 (jedna z opcji) |
 | Zatwierdzanie bez wiszącego procesu (koniec tury + `--resume`) | `apps/engine/src/tools/builtin/hitl.ts` | na później |
 | Środowisko CLI jako czysty transport (wyłączony wewnętrzny cron, zadania w tle) | `apps/engine/src/agents/providers.ts` | powtarzalność; **bez** wyłączania `CLAUDE.md` i skilli |
@@ -166,12 +183,12 @@ Co trzeba dopisać w `claude-cron`:
 | 1 | 🔴 Plist zamraża `PATH` instalującego procesu (`lib/platform.js`, `PLIST_ENV_KEYS`), a binarka to gołe `claude` (`lib/config.js`) | Po instalacji z Launchera Puls nie znajduje `claude`, każda rutyna pada | Absolutna ścieżka do `claude` w definicji usługi na obu systemach |
 | 2 | Zadanie z `schtasks /Create` ma domyślnie „tylko na zasilaczu” i limit 72 h | Na baterii Puls nie wstaje, ginie po odłączeniu zasilacza i po 3 dniach | Definicja zadania z XML z wyłączonymi tymi ustawieniami |
 | 3 | 🔴 `installWin` używa `/RL HIGHEST` i systemowego `node` | Bez admina zadanie się nie utworzy; widać okno konsoli, jego zamknięcie zabija Pulsa | Uprawnienia standardowe, portable Node, start bez okna |
-| 4 | `KeepAlive` + błąd przy starcie | Restart co 10 s w nieskończoność, log bez limitu | Limit restartów, rotacja logu, błąd widoczny w Launcherze |
+| 4 | `KeepAlive` + błąd przy starcie | Restart co 10 s w nieskończoność, log bez limitu | Limit restartów, rotacja logu, błąd widoczny w Launcherze. *(20.12)* Gdy nie ma do czego wrócić, nie zostawiamy Pulsa martwego: ponowna próba po 5 minutach (Rerun `31e101a5`) |
 | 5 | `--port auto` | Launcher łączy się z nieaktualnym portem | Port w znanym pliku (jak wskaźnik `~/.claude-cron-home`) |
 | 6 | 🔴 Cron na serwerze: `git pull && … && systemctl restart` o 02:00 (`scripts/install-vps.sh`, `build_cron_cmd`) | Zabija trwające rutyny, omija #11, idzie za bieżącą gałęzią zamiast `stable` | Cron woła updater Pulsa (ta sama ścieżka co przycisk) |
 | 7 | Przejście klonów na `stable` | Kursant z lokalną zmianą zostaje na `main` bez sygnału | Updater zgłasza w `/api/status`, że nie przełączył kanału |
-| 8 | Długa rutyna przy aktualizacji w przerwie | Aktualizacja czeka godzinami, wstrzymane przebiegi się piętrzą | Górny limit czekania, potem rezygnacja i ponowna próba |
-| 9 | Brak rollbacku | Zła wersja na `stable` = pętla restartów u wszystkich naraz | Zapamiętanie poprzedniego SHA, powrót po N nieudanych startach |
+| 8 | Długa rutyna przy aktualizacji w przerwie | Aktualizacja czeka godzinami | Górny limit czekania, potem rezygnacja i ponowna próba; „Zrestartuj teraz” dla człowieka. *(20.12)* Rutyny w tym czasie działają normalnie (patrz #11) |
+| 9 | Brak rollbacku | Zła wersja na `stable` = pętla restartów u wszystkich naraz | Zapamiętanie poprzedniego SHA, powrót po N nieudanych startach. *(20.12)* Lekcje z Rerun: na systemd ≥ 254 `OnFailure` odpala się po **każdej** awarii z restartem, więc jedna awaria cofała wersję; rollback dopiero po limicie startów (`RestartMode=direct`, 5 startów w 300 s). Poprzednie SHA zwalniamy dopiero, gdy nowa wersja przepracuje 5 minut |
 | 10 | `rate_limit_event`, koszt i model to nieudokumentowane pola CLI | Nowa wersja Claude Code po cichu psuje Użycie, limit i pule | Parser odporny na braki, testy na nagranych przykładach, zapas z tekstu, „brak danych” zamiast błędu |
 | 11 | 🔴 Output obcinany do końcówki (`truncate` w `lib/executor.js`) | Przy długich przebiegach ginie początkowa wiadomość z modelem | Parsowanie na żywo w trakcie przebiegu |
 | 12 | Koszt przy subskrypcji to równowartość API, nie rachunek | Ekran Użycie straszy kosztami, których kursant nie płaci | Podpis „równowartość API” + tokeny |
@@ -180,6 +197,10 @@ Co trzeba dopisać w `claude-cron`:
 | 15 | API bez uwierzytelnienia, chroni je tylko sieć | Każdy w tailnecie kursanta może założyć rutynę, czyli uruchomić dowolny kod | Token API jako osobny krok w planie |
 | 16 | Ciche rutyny czytające cudze treści (maile) | Wstrzyknięta treść wycisza ważny przebieg | Ciche przebiegi zawsze w Historii; dla takich rutyn cichość domyślnie wyłączona |
 | 17 | Przenosiny `server.js` → `routes/` | Zmieniona kolejność guardów otwiera dziurę bez żadnego czerwonego testu | Test kontraktu kolejności napisany przed refaktorem |
+| 18 | *(20.12)* Timer schedulera ginie po wyjątku (błąd odczytu bazy, zła strefa czasowa albo cron jednej rutyny) | Wszystkie rutyny stają po cichu do restartu | Każde tyknięcie w try/catch, zawsze ustawiamy następne; zła rutyna jest pomijana z wpisem, reszta chodzi (OpenBot `03f5efe89`, Rerun `7c75e331`) |
+| 19 | *(20.12)* Skok zegara przy starcie (zegar cofnięty, potem korekta) | Rutyna odpala się w kółko albo wcale; 100% CPU | Minimalny odstęp między odpaleniami według zegara monotonicznego, znacznik slotu niezależny od czasu ściennego (OpenBot `50a70c3a2`) |
+| 20 | *(20.12)* Wybudzenie Maca bez sieci („dark wake”) | Zaległe rutyny startują offline i padają na DNS | Po wybudzeniu czekamy na sieć przed zaległymi; odliczanie czasu w czasie czuwania, nie ściennym (OpenBot `ef4bfff7e`) |
+| 21 | *(20.12)* `claude -p --resume` sesji z innego konta | Od nowszych wersji CLI odmawia kontynuacji sesji innego konta albo klucza API | Wznawiamy (#9) tylko na tym samym koncie; inaczej przebieg od nowa |
 
 ## Środowisko budowy i testów
 
@@ -226,16 +247,41 @@ Osobne konto na tym samym Macu ma własny profil i agentów launchd, ale **porty
 - Serwer kupiony u nich: każdy serwer to piaskownica w usłudze boat (boat.dev), z własnym planem w Stripe (Starter / Standard / Pro = rozmiar maszyny). Konta i zarządzanie serwerami chodzą na Cloudflare Workers + D1. Serwer usypia po 15 minutach bez użycia i budzi się przy otwarciu aplikacji, przed zaplanowaną rutyną albo przy wiadomości z Telegrama/Discorda/Slacka (`docs/hosted-servers.md`).
 - U nas na razie Tailscale. Logowanie kodem z maila wymagałoby własnej usługi pośredniczącej, osobny projekt.
 
+## Przegląd 20.12
+
+Od 02.11 OpenBot dostał ok. 5400 commitów (v0.58 → v0.92), Rerun ok. 2300 (→ v0.43). Wszystkie pliki, na które powołuje się spec, nadal istnieją. Kod Pulsa od czasu planu się nie zmienił (ostatni commit z kodem: 28.10), więc zagrożenia oznaczone 🔴 są dalej aktualne.
+
+**Co zmieniamy w planie**
+
+1. **#11 Aktualizacja w przerwie: odwrócona decyzja.** Czekanie na przerwę nie wstrzymuje już rutyn, wstrzymanie obejmuje tylko sam restart. OpenBot wdrożył nasz wcześniejszy pomysł i musiał go wycofać.
+2. **#9 Limit konta**: jedna bramka dla crona, webhooka i zaległych; zwolnienie tylko na dowód; okno tygodniowe z `seven_day` + `model_scoped`; watchdog CLI świadomie wyłączony.
+3. **Teksty pominięć** bez zgadywania przyczyny („nie uruchomiono o zaplanowanej porze”).
+4. **Zagrożenie #10 maleje**: część pól jest już w dokumentacji Claude Code (`total_cost_usd` z podziałem na modele w wyniku, kategorie `error`, `system/api_retry`). `rate_limit_event` dalej nie ma opisu, więc parser odporny na braki zostaje.
+5. **Rollback na serwerze**: konkretne ustawienia systemd z doświadczeń Rerun (zagrożenie #9).
+
+**Co dodajemy**
+
+- #16 Skrypt sprawdzający przed przebiegiem (oszczędza limit).
+- #17 Dokończenie przebiegu przerwanego restartem.
+- Zagrożenia #18–#21: odporność timera, skok zegara, wybudzenie bez sieci, `--resume` między kontami.
+
+**Co obserwujemy, bez zmian w planie**
+
+- OpenBot usunął w listopadzie kanwę rutyn (`c53881297`), bo prawie nikt z niej nie korzystał. To sygnał ostrzegawczy dla kroku 6 (Przepływy w Obsidian Canvas): zanim go zaczniemy, warto sprawdzić, czy kursanci naprawdę tego chcą.
+- OpenBot zaczął dopisywać do promptu rutyny zasadę „najpierw to, co wymaga użytkownika, potem najwyżej 3 punkty”. U nas Puls nic nie dokleja do promptu, więc najwyżej jako wskazówka w szablonie instrukcji.
+- Claude Code ma własne harmonogramy: rutyny w chmurze (od kwietnia 2026) i zaplanowane zadania w aplikacji desktopowej. Przewagą Pulsa zostaje praca na plikach vaulta na własnym komputerze i serwerze, bez chmury; warto to mówić wprost w opisie Launchera.
+- Nowe kroki w kolejności: #16 wchodzi do kroku 5 (ten sam scheduler), #17 do kroku 1 (razem z autostartem, bo restarty systemowe staną się częstsze). Zagrożenia #18–#20 wchodzą do kroku 5, przy refaktorze `run-holds.js`.
+
 ## Kolejność
 
 Krok 0 chroni obecną instalację. Każdy następny zaczyna się od fazy refaktoru obszaru, którego dotyka.
 
 0. Przygotowanie: gałąź `stable` na obecnej wersji, serwer Kacpra przełączony na `stable`, worktree i instancja testowa (sekcja „Środowisko budowy i testów”).
-1. `claude-cron`: refaktor `setup.mjs` → tryb instalacji bez pytań + autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable`, cron serwera przez updater, usunięcie `ACAO: *`. Zagrożenia #1–#9.
+1. `claude-cron`: refaktor `setup.mjs` → tryb instalacji bez pytań + autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable`, cron serwera przez updater, usunięcie `ACAO: *`, *(20.12)* dokończenie przebiegu przerwanego restartem (#17). Zagrożenia #1–#9.
 2. Launcher: test `requestUrl` (zagrożenie #14), ikona Pulsa, karta z paskiem ikon, przełącznik Lokalny/Serwer, przycisk „Zainstaluj Pulsa” (przypięte SHA). Po stronie Pulsa: refaktor `server.js` → `routes/`, `capabilities` w `/api/status`.
 3. Launcher: ekran Rutyny (z wyborem skilla i „Uruchom test”).
 4. Launcher: Harmonogram, Użycie, Historia, Ustawienia (pełna parzystość z dashboardem).
-5. `claude-cron`: refaktor `stream-json.js` i `run-holds.js` → ciche rutyny, limit, pominięte przebiegi, notatka z wyniku, aktualizacja w przerwie, koszty i pule limitów.
+5. `claude-cron`: refaktor `stream-json.js` i `run-holds.js` → ciche rutyny, limit, pominięte przebiegi, notatka z wyniku, aktualizacja w przerwie, koszty i pule limitów, *(20.12)* skrypt sprawdzający (#16), odporność schedulera (zagrożenia #18–#20).
 6. Na koniec: Przepływy pracy (pomysł: przepływ rysowany w Obsidian Canvas, Puls czyta plik `.canvas`).
 
 ## Otwarte
@@ -243,5 +289,6 @@ Krok 0 chroni obecną instalację. Każdy następny zaczyna się od fazy refakto
 - **Panel w przeglądarce**: zachowuje wszystkie obecne funkcje. Do decyzji: czy nowe funkcje trafiają też do niego (wtedy podwójny koszt frontu i refaktor `public/app.js`), czy tylko do Launchera.
 - **Notatka z wyniku (#8)**: wywołanie Haiku po przebiegu (jak w Rerun; koszt i zużycie tej samej puli limitu) czy wyciąganie zdania z odpowiedzi agenta bez dodatkowego wywołania.
 - **Token API** (zagrożenie #15): kiedy i w jakiej formie.
+- *(20.12)* **Limit w połowie przebiegu**: po resecie wznawiać rozmowę (`--resume`, jak Rerun) czy zaczynać przebieg od nowa. Wznowienie oszczędza pracę i limit, ale wymaga zapisu `session_id` w `runs` i działa tylko na tym samym koncie (zagrożenie #21).
 - **Na później**: zatwierdzanie akcji przez człowieka (wzór Rerun, `--resume`), sekrety per rutyna, incydenty w powiadomieniach.
 - Ekran pierwszego uruchomienia Launchera („Sprawdzam Twój komputer”: Claude Code, logowanie, plugin asystenta, Puls, przycisk „Napraw”) i „Kopiuj diagnostykę”: do wpięcia w plan.
