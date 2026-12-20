@@ -13,6 +13,8 @@
     killed: { cls: 'badge-stop', label: 'Zatrzymany' },
     running: { cls: 'badge-run', label: 'Działa' },
     queued: { cls: 'badge-run', label: 'W kolejce' },
+    // Statusy 2.0 — panel jest zamrożony, pokazuje je tylko etykietą (plan, #12).
+    quiet: { cls: 'badge-ok', label: 'Cichy' },
   };
 
   const STATUS_FALLBACK = { cls: 'badge-err', label: 'Nieznany' };
