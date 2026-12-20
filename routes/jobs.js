@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const db = require('../lib/db');
 const scheduler = require('../lib/scheduler');
+const { validateJobOptions } = require('../lib/job-options');
 const { NOT_HANDLED, json, error, parseBody } = require('./http');
 
 async function handle(req, res, { method, path: urlPath, segments, params }, ctx) {
@@ -29,7 +30,9 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
     } else if (!body.skill_name && !body.arguments) {
       return error(res, 'skill_name or arguments (prompt) is required');
     }
-    const job = db.createJob(body);
+    const options = validateJobOptions(body);
+    if (!options.ok) return error(res, options.error);
+    const job = db.createJob({ ...body, ...options.fields });
     scheduler.scheduleJob(job);
     // next_run jak w GET/PUT — bez tego klient musiałby dopytać drugim zapytaniem.
     return json(res, { ...job, next_run: scheduler.getNextRun(job.id) }, 201);
@@ -83,7 +86,9 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
     // PUT /api/jobs/:id
     if (method === 'PUT' && !segments[3]) {
       const body = await parseBody(req);
-      const job = db.updateJob(id, body);
+      const options = validateJobOptions(body);
+      if (!options.ok) return error(res, options.error);
+      const job = db.updateJob(id, { ...body, ...options.fields });
       if (!job) return error(res, 'Job not found', 404);
       scheduler.scheduleJob(job);
       return json(res, { ...job, next_run: scheduler.getNextRun(job.id) });
