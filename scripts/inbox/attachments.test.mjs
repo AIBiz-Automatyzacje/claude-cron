@@ -275,7 +275,8 @@ test('resolveAttachmentTarget: separator, znak sterujacy i ".." sprowadzone do b
     // Separator Windows na POSIX-ie nie jest separatorem dla `path.basename`, wiec zostaje
     // WYCIETY ze srodka nazwy (nie rozbija sciezki). Nazwa wychodzi brzydka, ale wlasnosc,
     // ktora chronimy, to EFEKT: zero separatorow i zapis w katalogu miesiaca (asercja nizej).
-    ['..\\..\\plik.txt', '....plik.txt'],
+    // Na Windowsie `\\` JEST separatorem, więc zostaje sam basename.
+    ['..\\..\\plik.txt', process.platform === 'win32' ? 'plik.txt' : '....plik.txt'],
     // Znak sterujacy budowany z kodu, nie wklejony do zrodla — niewidzialny znak w pliku
     // testu jest pulapka dla kazdego, kto go pozniej czyta (wzorzec neutralizeMarkers).
     [`plik${String.fromCharCode(0x01)}.txt`, 'plik.txt'],

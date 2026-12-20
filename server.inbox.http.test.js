@@ -84,10 +84,16 @@ before(async () => {
   inboxDb.setInboxDbPath(path.join(tmpDir, 'inbox.db'));
 });
 
-after(() => {
+after(async () => {
   inboxDb.close();
-  if (server) server.kill('SIGKILL');
-  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  // Windows: plik bazy jest zablokowany, dopóki proces serwera naprawdę nie umrze —
+  // sam kill() nie czeka, a rmSync dostaje EBUSY. Czekamy na 'exit' i ponawiamy rm.
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exited = new Promise((resolve) => server.once('exit', resolve));
+    server.kill('SIGKILL');
+    await exited;
+  }
+  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test('POST /api/inbox/members zwraca pełny token + kod zaproszenia jednorazowo; GET maskuje', async () => {

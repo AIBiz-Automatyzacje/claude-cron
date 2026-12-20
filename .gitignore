@@ -15,3 +15,6 @@ data/
 
 # Kontekst firmowy AIBIZ — wewnetrzny, nie do publicznego repo (dystrybucja: hook pluginu aibiz, tylko vaulty)
 .claude/rules/aibiz-company-context.md
+
+# dowiązanie do skilla z vaulta Kacpra (drugi-model), zakładane lokalnie w worktree — nie do repo
+.claude/skills/drugi-model
