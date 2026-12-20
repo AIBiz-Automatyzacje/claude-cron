@@ -161,6 +161,7 @@ const API_ROUTES = [
   require('./routes/settings'),
   require('./routes/jobs'),
   require('./routes/runs'),
+  require('./routes/insights'),
   require('./routes/inbox-members'),
 ];
 

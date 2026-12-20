@@ -3,18 +3,7 @@
 const db = require('../lib/db');
 const { RUN_STATUSES } = db;
 const executor = require('../lib/executor');
-const { NOT_HANDLED, json, error, parseBody } = require('./http');
-
-// Parsowanie `job_id` z query stringa. `parseInt('12x', 10)` zwraca 12, a `parseInt('x', 10)`
-// daje NaN, które warstwa filtrów traktuje jak brak filtra — odpowiedź wygląda wtedy na
-// poprawną (200 i pełna lista), choć pytanie było o konkretne zadanie. Zwraca `undefined`
-// (brak parametru), liczbę albo `null` (wartość nie do przyjęcia → 400 po stronie routingu).
-function parseJobIdParam(params) {
-  const raw = params.get('job_id');
-  if (raw === null || raw === '') return undefined;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
+const { NOT_HANDLED, json, error, parseJobIdParam } = require('./http');
 
 // Parsowanie okna listy (`limit`/`offset`). Bez tego `?limit=abc` szło do SQLite jako NaN
 // i kończyło się wyjątkiem (500 „coś się zepsuło") zamiast 400 z nazwą złego parametru.
