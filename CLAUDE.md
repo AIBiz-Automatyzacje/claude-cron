@@ -43,7 +43,7 @@ Przepływ joba: **cron/webhook/manual → kolejka runów w DB → picker (do `ma
 
 ## `server.js` — HTTP i granice bezpieczeństwa
 
-Ręczny router na czystym `node:http`, match po `segments`/`method`. Serwuje `public/` (SPA fallback, ETag/no-cache dla kodu, 1 h cache dla logo/favicon). Pełna wersja z uzasadnieniami: [docs/architektura/server-http.md](docs/architektura/server-http.md).
+Ręczny router na czystym `node:http`, match po `segments`/`method`; trasy `/api/*` w `routes/` (moduł zwraca `NOT_HANDLED`, gdy żądanie nie jest jego), guardy i publiczne endpointy w `server.js`. Kontrakt guardów: `server.guards.contract.test.js` — nowa trasa musi trafić do jego tabeli. Serwuje `public/` (SPA fallback, ETag/no-cache dla kodu, 1 h cache dla logo/favicon). Pełna wersja z uzasadnieniami: [docs/architektura/server-http.md](docs/architektura/server-http.md).
 
 - **Proxy `/api/vps/*` → instancja VPS** (dashboard przełącza widok `local`/`vps` bez osobnego portu).
 - **Blokada zewnętrzna**: request z `X-Forwarded-For` (Tailscale Funnel) dostaje 403 na wszystkim poza `/webhook/*`, `/ask/*` i `/inbox/v1/*`. Dashboard jest dostępny **tylko** przez Tailscale.

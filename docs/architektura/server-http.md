@@ -4,7 +4,7 @@
 
 ## `server.js` — HTTP i granice bezpieczeństwa
 
-Ręczny router na czystym `node:http` (bez frameworka), match po `segments`/`method`. Serwuje `public/` (SPA fallback, ETag/no-cache dla kodu, 1 h cache dla logo/favicon). Kluczowe reguły:
+Ręczny router na czystym `node:http` (bez frameworka), match po `segments`/`method`. Trasy `/api/*` żyją w `routes/` (po pliku na obszar: `system`, `vps-proxy`, `settings`, `jobs`, `runs`, `inbox-members`; wspólne helpery w `routes/http.js`). Każdy moduł zwraca `NOT_HANDLED`, gdy żądanie nie jest jego. W `server.js` zostają publiczne endpointy, guardy i kompozycja — guard cross-origin stoi przed wszystkimi modułami, więc nowy plik dostaje go automatycznie. Kolejność guardów i pełną listę tras prywatnych pilnuje `server.guards.contract.test.js` (nowa trasa bez wpisu w tabeli = czerwony test). Serwuje `public/` (SPA fallback, ETag/no-cache dla kodu, 1 h cache dla logo/favicon). Kluczowe reguły:
 
 - **Proxy `/api/vps/*` → instancja VPS** — dashboard lokalny przełącza widok między `local` a `vps` bez osobnego portu.
 - **Blokada zewnętrzna**: request z nagłówkiem `X-Forwarded-For` (czyli przez Tailscale Funnel) dostaje 403 na wszystkim poza `/webhook/*`, `/ask/*` i `/inbox/v1/*`. Dashboard jest dostępny **tylko** przez Tailscale (prywatnie); publiczne są wyłącznie webhooki, endpoint głosowy i tokenowe endpointy skrzynki. **Kontrakt kolejności matcherów: webhook → ask → inbox → guard XFF → api/static** — publiczne endpointy (webhook/ask/inbox) MUSZĄ stać przed guardem (inaczej Funnel dostaje 403 i endpoint jest martwy), a guard przed api/static (inaczej dashboard — w tym prywatne `/api/inbox/members` — robi się publiczny).
