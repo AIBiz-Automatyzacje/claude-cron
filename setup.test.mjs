@@ -333,7 +333,7 @@ test('writePulsHomePointer zapisuje FAKTYCZNY katalog instalacji, nie domyślny'
 });
 
 test('defaultPulsHomePointer trzyma konwencję ~/.claude-cron-*', () => {
-  assert.equal(defaultPulsHomePointer('/home/u'), '/home/u/.claude-cron-home');
+  assert.equal(defaultPulsHomePointer('/home/u'), path.join('/home/u', '.claude-cron-home'));
 });
 
 // === buildHookSource — absolutna ścieżka node + flaga --disable-warning ===
