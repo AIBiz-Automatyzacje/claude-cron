@@ -9,6 +9,10 @@ const path = require('node:path');
 // `claude --model`, a zły model i zły tryb powiadomień są odrzucane przed zapisem.
 
 const PORT = 7806;
+// Atrapa CLI to skrypt .mjs z shebangiem — Windows nie uruchomi go jako binarki bez
+// powłoki (jak w lib/ask.http.test.js). Spawn z --model sprawdzają macOS i Linux; walidacja
+// i capabilities nie zależą od atrapy, więc biegną wszędzie.
+const SPAWN_REASON = process.platform === 'win32' ? 'atrapa CLI przez shebang wymaga POSIX — spawn pokryty na macOS/Linux' : false;
 const url = (p) => `http://localhost:${PORT}${p}`;
 let tmpDir;
 let server;
@@ -58,7 +62,7 @@ after(async () => {
   if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
-test('model z rutyny trafia do CLI (init atrapy podaje model z --model)', async () => {
+test('model z rutyny trafia do CLI (init atrapy podaje model z --model)', { skip: SPAWN_REASON }, async () => {
   // Arrange
   const created = await call('POST', '/api/jobs', { name: 'model', arguments: '[atrapa:sleep=0] zrób', model: 'haiku', notify_mode: 'failure' });
   assert.equal(created.status, 201);
