@@ -10,6 +10,7 @@ const platform = require('../lib/platform');
 const updater = require('../lib/updater');
 const { getInstallVersion } = require('../lib/version');
 const { describeEnvUsage, readPersistedEnvCached } = require('../lib/persisted-env');
+const { describeCapabilities } = require('../lib/capabilities');
 const { NOT_HANDLED, json, error, parseBody } = require('./http');
 
 // Katalog instalacji = katalog nad routes/ (dawniej __dirname w server.js).
@@ -108,6 +109,8 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
       next,
       autostart,
       keep_awake: keepAwake.status(),
+      // Co umie ta instancja (lib/capabilities.js) — Launcher ukrywa resztę.
+      ...describeCapabilities(),
     });
   }
 
