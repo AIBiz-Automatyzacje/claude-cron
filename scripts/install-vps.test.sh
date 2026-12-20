@@ -757,13 +757,13 @@ EOF
 # Rejestrator wywołań dla testów sekwencji main() (faza 3): każda funkcja-
 # komponent podmieniona na stub echo "CALL <nazwa>" — main wykonuje się bez
 # side-effectów, a harness bada KOLEJNOŚĆ i OBECNOŚĆ wywołań (DI jak w t.23).
-MAIN_COMPONENT_FNS="print_banner run_preflight resolve_install_paths collect_config \
+MAIN_COMPONENT_FNS="print_banner run_preflight resolve_install_paths remember_existing_install collect_config \
 apply_timezone setup_apt_lock_wait install_base_packages install_node ensure_claude_user ensure_workspace \
 install_claude_cli install_ob install_tailscale login_block \
 configure_obsidian_file_types setup_vault_git link_vault_claude \
 create_obsidian_sync_service clone_repo \
 setup_puls_dependencies create_systemd_service configure_firewall setup_tailscale \
-setup_auto_update verify_services create_welcome_note setup_funnel setup_team_os_hub \
+setup_auto_update verify_services setup_api_token create_welcome_note setup_funnel setup_team_os_hub \
 setup_team_os_member print_summary"
 
 write_recorder_snippet() {
@@ -2045,6 +2045,74 @@ EOF
   fi
 }
 
+# --- Test 58t: setup_api_token — świeża instalacja włącza tryb remote i czyta token;
+#     istniejąca NIE rusza API (re-run nie blokuje panelu z Maca); pad API = warn, rc 0;
+#     podsumowanie pokazuje link z tokenem i token do Launchera ---
+test_setup_api_token() {
+  local snippet="$SANDBOX/t-token.sh" out rc dir="$SANDBOX/token-install" mark="$SANDBOX/token-curl"
+  mkdir -p "$dir/data"
+  printf 'tok-123\n' > "$dir/data/api-token"
+  rm -f "$mark"
+
+  cat > "$snippet" <<EOF
+sleep() { :; }
+curl() { echo "\$*" >> "$mark"; local o=""; while [ "\$#" -gt 0 ]; do [ "\$1" = "-o" ] && o="\$2"; shift; done; printf '{}' > "\$o"; printf '200'; }
+INSTALL_DIR="$dir"; PORT=7777; PULS_EXISTING=0
+setup_api_token
+echo "TOKEN=[\${API_TOKEN:-}]"
+TS_IP=100.64.0.9; WORKSPACE=/w; FLAG_ONLY_PULS=1; WEBHOOK_BASE_URL=""
+print_summary
+EOF
+  out="$(run_snippet "$snippet")"; rc=$?
+  if [ "$rc" -eq 0 ] && [[ "$out" == *"TOKEN=[tok-123]"* ]] \
+    && grep -q -- '-X PUT' "$mark" && grep -q '"mode":"remote"' "$mark" && grep -q '127.0.0.1:7777/api/settings/api-auth' "$mark" \
+    && [[ "$out" == *"http://100.64.0.9:7777/?puls_token=tok-123"* ]] \
+    && [[ "$out" == *"export CLAUDE_CRON_VPS_TOKEN=tok-123"* ]]; then
+    pass "setup_api_token: świeża instalacja → PUT remote na loopback, token w podsumowaniu"
+  else
+    problem "setup_api_token: świeża instalacja (rc=$rc, curl=$(cat "$mark" 2>/dev/null), out: $out)"
+  fi
+
+  rm -f "$mark"
+  cat > "$snippet" <<EOF
+curl() { echo x >> "$mark"; }
+INSTALL_DIR="$dir"; PORT=7777; PULS_EXISTING=1
+setup_api_token
+echo "TOKEN=[\${API_TOKEN:-}]"
+EOF
+  out="$(run_snippet "$snippet")"; rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -f "$mark" ] && [[ "$out" == *"TOKEN=[]"* ]]; then
+    pass "setup_api_token: istniejąca instalacja → zero wywołań API, bez tokenu"
+  else
+    problem "setup_api_token: istniejąca instalacja ruszyła API (rc=$rc, out: $out)"
+  fi
+
+  cat > "$snippet" <<EOF
+sleep() { :; }
+curl() { printf '000'; }
+INSTALL_DIR="$dir"; PORT=7777; PULS_EXISTING=0
+setup_api_token
+echo "TOKEN=[\${API_TOKEN:-}]"
+EOF
+  out="$(run_snippet "$snippet")"; rc=$?
+  if [ "$rc" -eq 0 ] && [[ "$out" == *"TOKEN=[]"* ]] && [[ "$out" == *"Nie włączyłem ochrony tokenem API (HTTP 000)"* ]]; then
+    pass "setup_api_token: serwer nie odpowiada → warn, instalacja leci dalej"
+  else
+    problem "setup_api_token: pad API (rc=$rc, out: $out)"
+  fi
+
+  cat > "$snippet" <<EOF
+INSTALL_DIR="$SANDBOX/nie-ma"; remember_existing_install; echo "A=\$PULS_EXISTING"
+INSTALL_DIR="$dir"; touch "$dir/data/claude-cron.db"; remember_existing_install; echo "B=\$PULS_EXISTING"
+EOF
+  out="$(run_snippet "$snippet")"
+  if [[ "$out" == *"A=0"* ]] && [[ "$out" == *"B=1"* ]]; then
+    pass "remember_existing_install: baza obecna = istniejąca instalacja"
+  else
+    problem "remember_existing_install: zły wynik ($out)"
+  fi
+}
+
 # --- Test 58c: setup_team_os_hub — happy path (201 → kod), 503 (Funnel → fail
 #     z instrukcją, NIE cichy sukces), idempotencja (member istnieje → bez POST),
 #     default N (bez tty → zero wywołań API) ---
@@ -3297,6 +3365,7 @@ test_setup_funnel
 test_team_os_helpers
 test_setup_team_os_hub
 test_setup_team_os_hub_sequence
+test_setup_api_token
 test_team_os_onboard_cmd_quoting
 test_team_os_onboard_cmd_silences_warning
 test_setup_team_os_member

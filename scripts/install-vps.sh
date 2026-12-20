@@ -1948,6 +1948,47 @@ setup_auto_update() {
   install_update_cron "$guard_script" "$cron_log"
 }
 
+# ============ TOKEN API (zagrożenie #15) ============
+
+# remember_existing_install — czy przed tym przebiegiem była już baza Pulsa. Ochronę
+# tokenem włączamy SAMI tylko na świeżej instalacji: na istniejącej (re-run u kogoś,
+# czyj Mac łączy się z serwerem bez tokenu) zablokowalibyśmy jego panel i Launchera.
+remember_existing_install() {
+  if [ -f "$INSTALL_DIR/data/claude-cron.db" ]; then PULS_EXISTING=1; else PULS_EXISTING=0; fi
+}
+
+# setup_api_token — na świeżej instalacji: tryb `remote` (token wymagany od ruchu spoza
+# serwera) przez lokalne API, potem odczyt tokenu do podsumowania. Zmiana trybu działa
+# tylko z loopbacku, więc idzie curl-em na 127.0.0.1. Pad = warn, nie fail: działająca
+# instalacja bez tokenu jest lepsza niż odwinięta.
+setup_api_token() {
+  local api="http://127.0.0.1:$PORT" body_file attempt code
+  if [ "${PULS_EXISTING:-0}" = 1 ]; then
+    info "Token API: istniejąca instalacja — ochrona bez zmian (włączysz ją w Launcherze albo:"
+    info "  curl -X PUT -H 'Content-Type: application/json' -d '{\"mode\":\"remote\"}' $api/api/settings/api-auth)"
+    return 0
+  fi
+  body_file="$(mktemp)"
+  code="000"
+  for (( attempt=1; attempt<=TEAM_OS_PROBE_ATTEMPTS; attempt++ )); do
+    code="$(team_os_curl "$body_file" -X PUT -H 'Content-Type: application/json' \
+      --data '{"mode":"remote"}' "$api/api/settings/api-auth")"
+    [ "$code" = "200" ] && break
+    sleep "$TEAM_OS_PROBE_INTERVAL"
+  done
+  rm -f "$body_file"
+  if [ "$code" != "200" ]; then
+    warn "Nie włączyłem ochrony tokenem API (HTTP $code). Serwer działa bez niej — włączysz ją później."
+    return 0
+  fi
+  API_TOKEN="$(tr -d '[:space:]' < "$INSTALL_DIR/data/api-token" 2>/dev/null || true)"
+  if [ -n "$API_TOKEN" ]; then
+    ok "Ochrona tokenem API włączona"
+  else
+    warn "Ochrona tokenem włączona, ale nie odczytałem tokenu z $INSTALL_DIR/data/api-token"
+  fi
+}
+
 # ============ FAZA 6: WERYFIKACJA + PLIK-DOWÓD ============
 
 check_service_active() {
@@ -2050,9 +2091,21 @@ print_summary() {
 
   if [ -n "$TS_IP" ]; then
     echo ""
-    echo -e "  ${BOLD}Dashboard:${NC}  ${CYAN}http://$TS_IP:$PORT${NC}"
+    if [ -n "${API_TOKEN:-}" ]; then
+      # Link z tokenem ustawia ciasteczko w przeglądarce — panel nie umie wysłać nagłówka.
+      echo -e "  ${BOLD}Dashboard:${NC}  ${CYAN}http://$TS_IP:$PORT/?puls_token=$API_TOKEN${NC}"
+    else
+      echo -e "  ${BOLD}Dashboard:${NC}  ${CYAN}http://$TS_IP:$PORT${NC}"
+    fi
     echo "              Otworzysz go po zainstalowaniu Tailscale na swoim komputerze —"
     echo "              pokażemy to w lekcji o Pulsie."
+  fi
+  if [ -n "${API_TOKEN:-}" ]; then
+    echo ""
+    echo -e "  ${BOLD}Token API:${NC}  ${CYAN}$API_TOKEN${NC}"
+    echo "              Wklej go w Launcherze (Puls → Dodaj serwer → Token API)."
+    echo "              Bez tokenu serwer odrzuca każde połączenie spoza siebie."
+    echo "              Odczytasz go ponownie: cat $INSTALL_DIR/data/api-token"
   fi
   if [ -n "$WEBHOOK_BASE_URL" ]; then
     echo -e "  ${BOLD}Webhooki:${NC}   ${CYAN}$WEBHOOK_BASE_URL/webhook/<token>${NC}"
@@ -2081,6 +2134,7 @@ print_summary() {
     echo -e "  ${BOLD}Połączenie z Twojego komputera (po lekcji o Pulsie):${NC}"
     echo "    Dodaj do ~/.zshrc:"
     echo "      export CLAUDE_CRON_VPS_URL=http://$TS_IP:$PORT"
+    [ -z "${API_TOKEN:-}" ] || echo "      export CLAUDE_CRON_VPS_TOKEN=$API_TOKEN"
     echo ""
   fi
 
@@ -2314,6 +2368,7 @@ main() {
   print_banner
   run_preflight          # FAZA 0: root/OS/internet + checklist + detekcja stanu
   resolve_install_paths
+  remember_existing_install
   collect_config         # FAZA 1: blok 4 pytań + auto-wartości + potwierdzenie
   apply_timezone
 
@@ -2361,6 +2416,7 @@ main() {
   # jak install_ob i blok Obsidian).
   setup_auto_update
   verify_services
+  setup_api_token
   [ "$FLAG_ONLY_PULS" = 1 ] || create_welcome_note
   setup_funnel
   # Hub skrzynki Team OS PO Funnelu (kod zaproszenia wymaga WEBHOOK_BASE_URL
