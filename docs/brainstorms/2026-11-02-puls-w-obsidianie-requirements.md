@@ -2,6 +2,43 @@
 
 Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Kacpra 02.11.2026, powstał z analizy OpenBota (github.com/openbot-hub/openbot, v0.58.0). Uzupełniony 03.11.2026 o ustalenia z roastu, pomysły z Rerun (github.com/rerun-build/rerun) i listę zagrożeń. **Przegląd 20.12.2026**: oba repozytoria przejrzane ponownie (OpenBot v0.92.0, Rerun v0.43.0) razem z changelogiem i dokumentacją Claude Code; zmiany planu opisuje sekcja „Przegląd 20.12”, a poprawione miejsca w tekście mają dopisek *(20.12)*. Kodu jeszcze nie ruszamy.
 
+## Stan prac i następny krok (20.12.2026)
+
+> Zacznij od tej sekcji po powrocie do zadania. Szczegóły uzasadnień są niżej w dokumencie.
+
+**Gdzie jesteśmy:** plan zaktualizowany po przeglądzie OpenBota i Rerun (sekcja „Przegląd 20.12”), krok 0 („Kolejność”) zrobiony po stronie repo i Maca. Kodu funkcji 2.0 jeszcze nie ma.
+
+**Decyzje Kacpra z 20.12**
+- Rutyna przerwana limitem konta jest po resecie **wznawiana** (`claude -p --resume <session_id>`), nie zaczynana od nowa (#9).
+- **Przepływy pracy w Obsidian Canvas wypadają** z planu (dawny krok 6).
+- Cała 2.0 powstaje na gałęzi **`v2`** (PR-y z `feature/*`); na `main` trafia dopiero przy wydaniu, po wszystkich poziomach testów. Na `main` zostają tylko poprawki 1.x i dokumentacja.
+- Przełączenie serwera na `stable` robi Kacper (to zmiana na produkcji).
+- Katalog produkcyjny na Macu (`~/Documents/Kodowanie/claude-cron`) **celowo zostaje za GitHubem**: ma niezacommitowaną zmianę w tym pliku, przez którą `git pull` i przycisk aktualizacji w panelu odmawiają. Nic się przez to nie psuje (na `main` są tylko zmiany w dokumentacji). Wyrównanie, gdy będzie potrzebne: `git checkout -- docs/brainstorms/2026-11-02-puls-w-obsidianie-requirements.md && git pull --ff-only` w tym katalogu.
+
+**Krok 0: stan**
+
+| Element | Stan |
+|---|---|
+| Gałąź `stable` na GitHubie | ✅ = `main` (`64aad1d`), kod identyczny z produkcją |
+| Gałąź `v2` na GitHubie | ✅ instancja testowa, atrapa CLI, kopia bazy, instrukcja [`docs/operator/srodowisko-v2.md`](../operator/srodowisko-v2.md) |
+| Worktree `~/Documents/Kodowanie/claude-cron-dev` (gałąź `v2`) | ✅ założony, `npm ci` zrobione, instancja testowa sprawdzona na 7787 (produkcja na 7777 bez restartu) |
+| Testowy vault `~/puls-test-vault` | ✅ tworzony przez `scripts/dev/test-instance.sh` |
+| Serwer przełączony na `stable` | ⏳ **do zrobienia przez Kacpra** (komendy w `docs/operator/srodowisko-v2.md`, sekcja o serwerze). Do tego czasu nocny cron serwera bierze `main`, więc na `main` nie wolno wpuścić kodu 2.0 |
+
+**Następny krok**
+1. Kacper przełącza serwer na `stable`.
+2. Start kroku 1 na `v2`, w worktree `claude-cron-dev`: najpierw refaktor `setup.mjs` bez zmiany zachowania (osobny commit, `npm test` zielony przed i po), potem tryb instalacji bez pytań, autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable` w updaterze, cron serwera przez updater, usunięcie `ACAO: *`, dokończenie przebiegu przerwanego restartem (#17). Zagrożenia #1–#9.
+3. Przy okazji kroku 1: luka o wysokiej wadze w `js-yaml` (zależność pośrednia przez `gray-matter`; spreparowany plik może mocno obciążyć procesor), zgłoszona przez `npm ci` 20.12. Naprawa na `v2`, nie na produkcji.
+
+**Propozycje do decyzji (niezatwierdzone)**
+
+Z oceny planu 20.12. Kacper ich jeszcze nie przyjął ani nie odrzucił; nie są wpisane w resztę dokumentu.
+1. **Wydawać po kawałku**: krok 1 (autostart, keep-awake, `stable`) wypuścić osobno, bo działa bez Launchera i naprawia usypianie Windowsa oraz hook.
+2. **Zamrozić panel w przeglądarce** na obecnych funkcjach i rozwijać tylko Launcher (zamyka pytanie z „Otwarte”).
+3. **Token API wcześniej, w kroku 2**, zanim Launcher zacznie instalować Pulsa kursantom (zagrożenie #15).
+4. **GitHub Actions**: `npm test` na macOS, Windowsie i Linuksie przy każdym PR (repo nie ma dziś CI).
+5. **Kanał `beta` przed `stable`** dla kilku zaufanych kursantów, głównie pod instalator na różnych komputerach.
+
 > **Zasada nadrzędna: żadna obecna funkcja Pulsa nie wypada.** Launcher dostaje wszystko, co ma dziś dashboard, plus nowe funkcje z tego dokumentu. Licencje: OpenBot to PolyForm Noncommercial, Rerun to AGPL-3.0, więc z obu bierzemy **pomysły, nie kod**.
 
 ## Ustalenia (01.11)
