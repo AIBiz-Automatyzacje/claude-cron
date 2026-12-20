@@ -590,3 +590,13 @@ test('API nie wysyła Access-Control-Allow-Origin (także na preflight OPTIONS)'
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get('access-control-allow-origin'), null);
 });
+
+// Szew server.js ↔ lib/capabilities: Launcher czyta listę z /api/status na żywym procesie.
+test('GET /api/status: capabilities i api_version z lib/capabilities', async () => {
+  const status = await getStatus();
+  const { describeCapabilities } = require('./lib/capabilities');
+  assert.deepEqual(
+    { api_version: status.api_version, capabilities: status.capabilities },
+    describeCapabilities(),
+  );
+});
