@@ -26,7 +26,8 @@ NODE_VERSION="22.17.0"
 # a przy okazji nie mówi, CO faktycznie rozpakowaliśmy. Override URL-a przez env
 # (test z brancha przed mergem, forki, mirrory) pomija rozstrzyganie.
 REPO_SLUG="${CLAUDE_CRON_REPO_SLUG:-AIBiz-Automatyzacje/claude-cron}"
-REPO_REF="${CLAUDE_CRON_REF:-main}"
+# Domyślnie kanał `stable` (sprawdzone wersje); `beta` dla testerów, gałąź robocza przez env.
+REPO_REF="${CLAUDE_CRON_REF:-stable}"
 TARBALL_URL="${CLAUDE_CRON_TARBALL_URL:-}"
 TARBALL_TOPDIR="${CLAUDE_CRON_TARBALL_TOPDIR:-}"
 
@@ -51,6 +52,10 @@ INSTALL_DIR="${INSTALL_DIR:-$INSTALL_DIR_DEFAULT}"
 # data/  = baza SQLite + logi (NIGDY nie kasować przy re-run).
 # .node/ = przenośny Node (oszczędza ponowne pobieranie).
 PRESERVE_DIRS=("data" ".node")
+
+# Tryb NIEINTERAKTYWNY — aktualizacja z panelu/Launchera instalacji bez gita (lib/updater.js).
+# Podmiana KODU, nie konfiguracja: setup.mjs pomijany, po podmianie zapis wersji i restart.
+NONINTERACTIVE="${CLAUDE_CRON_NONINTERACTIVE:-0}"
 
 # Colors
 RED='\033[0;31m'
@@ -427,9 +432,11 @@ run_bootstrap() {
   echo -e "  ${DIM}Pobieram repo do ${INSTALL_DIR} (bez git) i konfiguruję.${NC}"
   echo ""
 
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
+  # Globalna, nie `local`: trap EXIT odpala się po wyjściu z funkcji (tryb nieinteraktywny
+  # wraca z main zamiast exec do setup.mjs), a pod `set -u` zmienna lokalna już nie istnieje.
+  BOOTSTRAP_TMP="$(mktemp -d)"
+  local tmp_dir="$BOOTSTRAP_TMP"
+  trap 'rm -rf "${BOOTSTRAP_TMP:-}"' EXIT
 
   resolve_tarball_source
 
@@ -466,7 +473,10 @@ ensure_portable_node() {
 
   local tmp_dir
   tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' RETURN
+  # Trap RETURN w bashu NIE jest lokalny dla funkcji — bez `trap - RETURN` odpalał się
+  # przy każdym następnym powrocie z funkcji (także z main w trybie nieinteraktywnym),
+  # gdzie `tmp_dir` już nie istnieje, a `set -u` kończył instalator kodem 1.
+  trap 'rm -rf "${tmp_dir:-}"; trap - RETURN' RETURN
 
   info "Pobieram $archive z nodejs.org/dist..."
   download "$dist_base_url/$archive" "$tmp_dir/$archive" \
@@ -553,6 +563,34 @@ handoff_to_setup() {
   fi
 }
 
+# ============ DOMKNIĘCIE AKTUALIZACJI (tryb nieinteraktywny) ============
+
+# Parytet z Invoke-UpdateFinish z install.ps1: zapis data/version.json i start serwera.
+# Pod launchd (autostart systemowy) restart robi `launchctl kickstart -k` — drugi proces
+# obok agenta padałby na zajętym porcie. Bez agenta: serwer w tle jak po setupie.
+update_finish() {
+  info "Tryb nieinteraktywny — pomijam setup.mjs (aktualizacja kodu, nie konfiguracja)."
+  if [ -n "$INSTALL_REVISION" ]; then
+    ( cd "$REPO_DIR" && CLAUDE_CRON_INSTALL_REVISION="$INSTALL_REVISION" CLAUDE_CRON_INSTALL_SOURCE="$INSTALL_SOURCE" \
+      "$NODE_BIN" --disable-warning=ExperimentalWarning -e \
+      "require('./lib/version').writeVersionFile({revision:process.env.CLAUDE_CRON_INSTALL_REVISION,source:process.env.CLAUDE_CRON_INSTALL_SOURCE})" ) \
+      && ok "Wersja instalacji: $INSTALL_REVISION" \
+      || warn "Nie zapisałem wersji instalacji (serwer startuje mimo to)."
+  fi
+  local plist="$HOME/Library/LaunchAgents/com.claude-cron.scheduler.plist"
+  if [ "$(detect_platform)" = "darwin" ] && [ -f "$plist" ]; then
+    launchctl kickstart -k "gui/$(id -u)/com.claude-cron.scheduler" \
+      && ok "Serwer zrestartowany przez autostart systemowy." \
+      || warn "launchctl kickstart nie powiódł się — launchd i tak wskrzesi serwer (KeepAlive)."
+  else
+    # Wszystkie trzy strumienie odpięte: serwer nie może trzymać potoku, w który pisze
+    # wołający (updater, log), bo ten czekałby na EOF do końca życia serwera.
+    ( cd "$REPO_DIR" && nohup "$NODE_BIN" --disable-warning=ExperimentalWarning server.js </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+    ok "Serwer uruchomiony w tle."
+  fi
+  ok "Aktualizacja zakończona."
+}
+
 # ============ MAIN ============
 
 main() {
@@ -575,6 +613,10 @@ main() {
 
   ensure_portable_node
   ensure_dependencies
+  if [ "$NONINTERACTIVE" = "1" ]; then
+    update_finish
+    return 0
+  fi
   # Flagi (--yes --workspace … --port auto) idą do setup.mjs bez zmian; przy curl|bash
   # przez `bash -s -- --yes …`.
   handoff_to_setup "$@"

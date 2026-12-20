@@ -567,3 +567,15 @@ test('GET/PUT /api/settings/power: tryb zapisany w state, zły tryb → 400, sta
   assert.equal((await getStatus()).keep_awake.mode, 'off');
   assert.equal(typeof (await getStatus()).pid, 'number');
 });
+
+test('GET/PUT /api/settings/update-channel: domyślnie stable, beta zapisywana, zły kanał → 400', async () => {
+  const initial = await api('/api/settings/update-channel');
+  assert.equal(initial.body.channel, 'stable');
+
+  assert.equal((await api('/api/settings/update-channel', { method: 'PUT', body: { channel: 'main' } })).status, 400);
+
+  const put = await api('/api/settings/update-channel', { method: 'PUT', body: { channel: 'beta' } });
+  assert.equal(put.status, 200);
+  assert.deepEqual([put.body.ref, put.body.channel], ['beta', 'beta']);
+  assert.equal((await api('/api/settings/update-channel')).body.ref, 'beta');
+});

@@ -19,7 +19,9 @@ set -Eeuo pipefail
 # Env-override źródła kodu — pozwala przetestować instalator z forka/brancha
 # prawdziwym `curl|bash` PRZED mergem (wzorzec CLAUDE_CRON_TARBALL_URL z install.sh).
 REPO="${CLAUDE_CRON_REPO:-https://github.com/AIBiz-Automatyzacje/claude-cron.git}"
-REF="${CLAUDE_CRON_REF:-main}"
+# Domyślnie kanał `stable` (sprawdzone wersje); nocna aktualizacja idzie dalej za kanałem
+# ustawionym w Pulsie (scripts/aktualizuj-serwer.mjs).
+REF="${CLAUDE_CRON_REF:-stable}"
 
 # One-liner instalacji do komunikatu resume (R6 spec-u: „wklej tę samą komendę").
 # W podstawowym trybie dostarczenia (R2: curl | sudo bash) plik install-vps.sh
@@ -1802,26 +1804,21 @@ setup_team_os_member() {
 # i missed-job detection schedulera. Ścieżki przez %q (fix P3 z zadania
 # ulatwienie-instalacji: niecytowany $VAULT_GIT psuł cron przy spacji);
 # dla zwykłych ścieżek %q nie emituje znaku % (specjalnego w crontabie).
-# Pull leci jako $CLAUDE_USER (gh credential helper z bloku loginów) z logiem
-# do claude-cron-update.log (odwołanie autoryzacji gh na GitHubie = cichy
-# fail crona, log wystarczy — spec FAZA 6); restart jako root, wstrzymywany
-# przez node-guard. Przy --only-puls nie ma vault-git — segment pomijany.
+# Wszystko jako $CLAUDE_USER (gh credential helper z bloku loginów) z logiem do
+# claude-cron-update.log. Puls aktualizuje scripts/aktualizuj-serwer.mjs (Puls 2.0,
+# zagrożenie #6): gałąź kanału zamiast bieżącej, restart tylko przy nowym kodzie i dopiero
+# w przerwie między przebiegami, przez sudo z wpisu w sudoers; Node sprawdza guard.
+# Pull vaulta i aktualizacja Pulsa są rozdzielone `;` — pad pulla vaulta nie blokuje
+# aktualizacji Pulsa. Przy --only-puls nie ma vault-git — segment pomijany.
 build_cron_cmd() {
   local vault_git="$1" install_dir="$2" guard_script="$3" cron_log="$4" only_puls="$5"
   local inner=""
   if [ "$only_puls" != 1 ]; then
-    inner="cd $(printf '%q' "$vault_git") && git pull && "
+    inner="cd $(printf '%q' "$vault_git") && git pull; "
   fi
-  # Po pullu OBOWIĄZKOWY zapis data/version.json — plik piszą instalatory, a goły pull
-  # go nie dotyka, więc /api/status raportował `unknown` mimo świeżego kodu, a job
-  # „Puls — kontrola spójności" wystawiał NIEUSUWALNE zadanie o rozjeździe wersji
-  # (obserwowane na hubie 06.08). Rewizja env-em, nie interpolacją — jak updater na macOS
-  # (lib/updater.js buildMacUpdateCommand). Pad zapisu nie blokuje aktualizacji: wersja
-  # to metadana, `|| true` zostawia ślad w logu crona i leci dalej.
-  inner+="cd $(printf '%q' "$install_dir") && git pull && { CLAUDE_CRON_INSTALL_REVISION=\$(git rev-parse HEAD) node -e 'require(\"./lib/version\").writeVersionFile({revision:process.env.CLAUDE_CRON_INSTALL_REVISION,source:\"git\"})' || true; } && bash $(printf '%q' "$guard_script")"
+  inner+="cd $(printf '%q' "$install_dir") && node --disable-warning=ExperimentalWarning scripts/aktualizuj-serwer.mjs --guard $(printf '%q' "$guard_script")"
   inner="{ $inner; } >> $(printf '%q' "$cron_log") 2>&1"
-  printf '0 2 * * * su - %s -c %q && systemctl restart %s\n' \
-    "$CLAUDE_USER" "$inner" "$SERVICE_NAME"
+  printf '0 2 * * * su - %s -c %q\n' "$CLAUDE_USER" "$inner"
 }
 
 # Passwordless sudo dla restartu serwisu przez usera claude — rollback tylko
