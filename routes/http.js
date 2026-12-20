@@ -53,4 +53,15 @@ function matchRoute(method, url) {
   return { method, path: pathPart, segments, params };
 }
 
-module.exports = { NOT_HANDLED, json, error, parseBody, isCrossOriginRequest, matchRoute };
+// Parsowanie `job_id` z query stringa. `parseInt('12x', 10)` zwraca 12, a `parseInt('x', 10)`
+// daje NaN, które warstwa filtrów traktuje jak brak filtra — odpowiedź wygląda wtedy na
+// poprawną (200 i pełna lista), choć pytanie było o konkretne zadanie. Zwraca `undefined`
+// (brak parametru), liczbę albo `null` (wartość nie do przyjęcia → 400 po stronie routingu).
+function parseJobIdParam(params) {
+  const raw = params.get('job_id');
+  if (raw === null || raw === '') return undefined;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+module.exports = { NOT_HANDLED, json, error, parseBody, parseJobIdParam, isCrossOriginRequest, matchRoute };
