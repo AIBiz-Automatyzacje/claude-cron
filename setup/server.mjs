@@ -60,7 +60,7 @@ export function openDashboard(port) {
 // serwer nie wstał). Auto-open dopiero po potwierdzeniu odpowiedzi (Mac/Win, best-effort).
 // Brak odpowiedzi na WYBRANYM porcie to jedyny sygnał, że instalacja nie wstała —
 // dlatego komunikat mówi wprost, że dashboard nie odpowiedział (zamiast cichego „Gotowe").
-export async function startServerAndOpen(nodeBin, repoDir, port) {
+export async function startServerAndOpen(nodeBin, repoDir, port, { open = true } = {}) {
   let running = await pingDashboard(port);
   if (!running) {
     spawnServer(nodeBin, repoDir, port);
@@ -75,5 +75,6 @@ export async function startServerAndOpen(nodeBin, repoDir, port) {
     );
     return;
   }
-  openDashboard(port);
+  // Launcher (--no-open) pokazuje Pulsa we własnej karcie — przeglądarka byłaby zbędna.
+  if (open) openDashboard(port);
 }
