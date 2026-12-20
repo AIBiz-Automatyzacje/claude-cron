@@ -28,6 +28,7 @@ const inboxRetention = require('./lib/inbox-retention');
 const { getInstallVersion } = require('./lib/version');
 const updater = require('./lib/updater');
 const updateChannel = require('./lib/update-channel');
+const resumeInterrupted = require('./lib/resume-interrupted');
 const { describeEnvUsage, readPersistedEnvCached } = require('./lib/persisted-env');
 const { matchWebhookToken, matchAskToken, queryParams } = require('./lib/webhook');
 const {
@@ -109,8 +110,9 @@ function maskMemberToken(token) {
 
 // CSRF guard dla endpointów zwracających/obsługujących SEKRETY (token, invite_code).
 // Guard XFF NIE chroni przed CSRF: strona z evil.com robi fetch do http://localhost:7777
-// BEZ nagłówka X-Forwarded-For (przechodzi guard), a globalne ACAO:* pozwoliłoby jej
-// ODCZYTAĆ pełny token z odpowiedzi 201 — trwałe mintowanie dostępu do skrzynki.
+// BEZ nagłówka X-Forwarded-For (przechodzi guard), a dawne globalne ACAO:* pozwalało jej
+// ODCZYTAĆ pełny token z odpowiedzi 201 — trwałe mintowanie dostępu do skrzynki. Nagłówek
+// zniknął w 2.0, guard zostaje jako druga warstwa (zapis i tak dochodzi bez preflightu).
 // Legalny dashboard jest same-origin (Origin pusty albo == Host); atak z obcej domeny ma
 // Origin tej domeny. Zwraca true, gdy żądanie jest cross-origin (Origin ≠ Host).
 function isCrossOriginRequest(req) {
@@ -312,7 +314,7 @@ async function handleApi(req, res) {
 
   // CSRF: KAŻDA metoda mutująca w /api/* odrzucana, gdy żądanie jest cross-origin.
   // Guard XFF (Tailscale-only) tego nie łapie — fetch z evil.com do http://localhost:7777
-  // idzie BEZ X-Forwarded-For, a globalne ACAO:* pozwala tej stronie odczytać odpowiedź
+  // idzie BEZ X-Forwarded-For, a do 2.0 globalne ACAO:* pozwalało tej stronie odczytać odpowiedź
   // (learned pattern docs/solutions/auth-issues/2026-07-24). Skutki są realne dla całego
   // API, nie tylko dla endpointów z sekretem: POST /api/jobs = job `claude` z dowolnym
   // promptem i --dangerously-skip-permissions (RCE), PUT /api/settings/concurrency =
@@ -1123,7 +1125,7 @@ function streamFileToResponse(res, decision) {
   res.writeHead(200, {
     'Content-Type': safeDownloadMime(decision.attachment.mime),
     'Content-Length': size,
-    // Endpoint jest PUBLICZNY (przez Funnel) i odpowiada z globalnym ACAO:*, a mime pochodzi
+    // Endpoint jest PUBLICZNY (przez Funnel), a mime pochodzi
     // od nadawcy — bez nosniff przeglądarka zgadywałaby typ z treści i wykonała podstawiony
     // HTML/skrypt na ORIGINIE HUBA, gdzie token ofiary siedzi w tym samym URL-u.
     'X-Content-Type-Options': 'nosniff',
@@ -1150,11 +1152,12 @@ async function handleInboxBlob(req, res, { token, param }) {
 // === Server ===
 
 const server = http.createServer(async (req, res) => {
-  // CORS for dev
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
+  // Bez nagłówków CORS (krok 1, funkcja #5): globalne `Access-Control-Allow-Origin: *`
+  // pozwalało każdej stronie otwartej w przeglądarce ODCZYTAĆ odpowiedzi API z localhost
+  // (lista rutyn, wyniki przebiegów, ustawienia). Dashboard jest same-origin, Launcher
+  // woła API przez requestUrl Obsidiana (bez CORS), skrypty i webhooki nie są przeglądarką.
+  // Guard cross-origin dla metod mutujących zostaje: zwykły POST z formularza dochodzi
+  // bez preflightu także bez CORS.
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     return res.end();
@@ -1275,6 +1278,13 @@ import('./scripts/inbox/env-loader.mjs')
 
 // Start scheduler
 scheduler.start();
+
+// #17: jedna ponowna próba rutyn przerwanych restartem (po starcie schedulera — enqueue
+// budzi jego kolejkę). Decyzja i wyjątki opisane w lib/resume-interrupted.js.
+for (const jobId of resumeInterrupted.selectResumableJobIds(reapedRuns, db.getJob)) {
+  console.log(`[reaper] Ponawiam przerwaną rutynę #${jobId} (jedna próba, z dopiskiem w prompcie)`);
+  scheduler.enqueueJob(jobId, resumeInterrupted.RESUME_TRIGGER);
+}
 
 // Retencja bajtów załączników skrzynki (R11) — przemiatanie IN-PROCESS na hubie, świadomie
 // nie jako script-job: drugi proces otwierałby drugie połączenie do `inbox.db` w trakcie
