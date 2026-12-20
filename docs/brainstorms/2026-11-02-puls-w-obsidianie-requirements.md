@@ -30,14 +30,20 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 2. Start kroku 1 na `v2`, w worktree `claude-cron-dev`: najpierw refaktor `setup.mjs` bez zmiany zachowania (osobny commit, `npm test` zielony przed i po), potem tryb instalacji bez pytań, autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable` w updaterze, cron serwera przez updater, usunięcie `ACAO: *`, dokończenie przebiegu przerwanego restartem (#17). Zagrożenia #1–#9.
 3. Przy okazji kroku 1: luka o wysokiej wadze w `js-yaml` (zależność pośrednia przez `gray-matter`; spreparowany plik może mocno obciążyć procesor), zgłoszona przez `npm ci` 20.12. Naprawa na `v2`, nie na produkcji.
 
-**Propozycje do decyzji (niezatwierdzone)**
+**Decyzje Kacpra z 20.12 (po południu)**
 
-Z oceny planu 20.12. Kacper ich jeszcze nie przyjął ani nie odrzucił; nie są wpisane w resztę dokumentu.
-1. **Wydawać po kawałku**: krok 1 (autostart, keep-awake, `stable`) wypuścić osobno, bo działa bez Launchera i naprawia usypianie Windowsa oraz hook.
-2. **Zamrozić panel w przeglądarce** na obecnych funkcjach i rozwijać tylko Launcher (zamyka pytanie z „Otwarte”).
-3. **Token API wcześniej, w kroku 2**, zanim Launcher zacznie instalować Pulsa kursantom (zagrożenie #15).
-4. **GitHub Actions**: `npm test` na macOS, Windowsie i Linuksie przy każdym PR (repo nie ma dziś CI).
-5. **Kanał `beta` przed `stable`** dla kilku zaufanych kursantów, głównie pod instalator na różnych komputerach.
+Propozycje z oceny planu i otwarte pytania, rozstrzygnięte:
+1. **Wydajemy po kawałku**: krok 1 (autostart, keep-awake, `stable`) wychodzi osobno, przed Launcherem.
+2. **Panel w przeglądarce zamrożony** na obecnych funkcjach; nowe funkcje tylko w Launcherze. Nic w panelu nie może się zepsuć do wydania stabilnej 2.0 (zamyka pytanie z „Otwarte”).
+3. **Token API w kroku 2**, zanim Launcher zacznie instalować Pulsa kursantom (zagrożenie #15).
+4. **GitHub Actions**: `npm test` na macOS, Windowsie i Linuksie przy każdym PR, wchodzi na początku kroku 1.
+5. **Kanał `beta`** przed `stable`, przy wydaniu kroku 1 (pierwszy tester: Filip).
+6. **Przegapione przebiegi**: rutyny częstsze niż co godzinę domyślnie „Pomiń”, rzadsze domyślnie „Uruchom po starcie”; do zmiany per rutyna.
+7. **Aktualizacje instalują się same** w przerwie (#11), z przyciskiem „Zrestartuj teraz”.
+8. **Notatka z wyniku (#8)**: wyciągana z odpowiedzi agenta, bez dodatkowego wywołania Haiku (zamyka pytanie z „Otwarte”).
+9. **Test instalacji na Macu**: na VM z macOS brakuje miejsca na dysku Kacpra. Propozycja: instalator na macOS i Windowsie testujemy w GitHub Actions (czysta maszyna przy każdym przebiegu); ostateczny test to przełączenie produkcji Kacpra na 2.0 według „Przełączenie produkcji na 2.0” w `docs/operator/srodowisko-v2.md` (kopia `data/`, zapisany SHA, powrót).
+
+**Makiety Launchera**: Figma, plik „Puls — Launcher (makiety)”, strona „v3 — z audytu (odważna)” (https://www.figma.com/design/Apnu0rB2hFuIyRElufEiS8), zatwierdzone 20.12. Projektowane pod wąską kartę Obsidiana (~680 px), ikony Hugeicons (MIT), Użycie w tokenach (bez dolarów), Harmonogram z liczbą przebiegów w komórce. Odrzucone: „Tętno dnia”, linia ostatnich przebiegów, „partytura dnia”, „taśma pulsu”. Przed krokiem 2 do dorobienia: rozwinięty przełącznik serwerów, brak połączenia z Pulsem, pusty stan, rozwinięty przebieg w Historii, rutyna z webhookiem i skryptem.
 
 > **Zasada nadrzędna: żadna obecna funkcja Pulsa nie wypada.** Launcher dostaje wszystko, co ma dziś dashboard, plus nowe funkcje z tego dokumentu. Licencje: OpenBot to PolyForm Noncommercial, Rerun to AGPL-3.0, więc z obu bierzemy **pomysły, nie kod**.
 
