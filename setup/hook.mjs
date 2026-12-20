@@ -125,14 +125,6 @@ req.on('error', () => {
   });
   child.unref();
 
-  // Caffeinate — keep Mac awake while claude-cron is alive (guard darwin)
-  if (process.platform === 'darwin') {
-    spawn('caffeinate', ['-w', String(child.pid)], {
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
-  }
-
   console.log('🕹️ Claude-Cron started in background (localhost:' + PORT + ')');
   process.exit(0);
 });
