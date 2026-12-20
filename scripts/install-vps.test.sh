@@ -1724,23 +1724,23 @@ systemctl() { echo "SC:$*" >> "$LOG"; }
 eval "$cmd"
 cd() { echo "CD:$1" >> "$LOG"; }
 git() { echo "GIT:$*" >> "$LOG"; }
-bash() { echo "BASH:$1" >> "$LOG"; }
+node() { echo "NODE:$*" >> "$LOG"; }
 eval "$SU_INNER"
 line_op="$(build_cron_cmd "$VG" "$ID" "$ID/scripts/cron-node-guard.sh" "$ID/update.log" 1)"
 case "$line_op" in *"ult-git"*) echo "OP_HAS_VG" >> "$LOG" ;; esac
-# Zapis wersji po pullu (fix 07.08): goly pull zostawial /api/status z `unknown`
-case "$line" in *"writeVersionFile"*) echo "VERSION_WRITE_OK" >> "$LOG" ;; esac
+# Puls 2.0: restart robi skrypt aktualizacji (w przerwie, przez sudo), nie cron roota
+case "$line" in *"systemctl restart"*) echo "ROOT_RESTART" >> "$LOG" ;; esac
 EOF
   out="$(run_snippet "$snippet")"
   if grep -q "PREFIX_OK" "$log" 2>/dev/null \
     && grep -q "CD:$vg" "$log" \
     && grep -q "CD:$id" "$log" \
-    && [ "$(grep -c '^GIT:pull' "$log")" = "2" ] \
-    && grep -q "BASH:$id/scripts/cron-node-guard.sh" "$log" \
-    && grep -q "SC:restart claude-cron" "$log" \
-    && grep -q "VERSION_WRITE_OK" "$log" \
+    && [ "$(grep -c '^GIT:pull' "$log")" = "1" ] \
+    && grep -q "NODE:--disable-warning=ExperimentalWarning scripts/aktualizuj-serwer.mjs --guard $id/scripts/cron-node-guard.sh" "$log" \
+    && ! grep -q "SC:restart" "$log" \
+    && ! grep -q "ROOT_RESTART" "$log" \
     && ! grep -q "OP_HAS_VG" "$log"; then
-    pass "build_cron_cmd: 02:00 + ścieżki ze spacją jako jeden argument; --only-puls bez segmentu vault-git"
+    pass "build_cron_cmd: 02:00 + ścieżki ze spacją jako jeden argument; aktualizacja przez aktualizuj-serwer.mjs; --only-puls bez segmentu vault-git"
   else
     problem "build_cron_cmd: złe cytowanie/segmenty (log: $(cat "$log" 2>/dev/null), output: $out)"
   fi

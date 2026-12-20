@@ -27,6 +27,7 @@ const { isInboxHub } = require('./lib/inbox-hub');
 const inboxRetention = require('./lib/inbox-retention');
 const { getInstallVersion } = require('./lib/version');
 const updater = require('./lib/updater');
+const updateChannel = require('./lib/update-channel');
 const { describeEnvUsage, readPersistedEnvCached } = require('./lib/persisted-env');
 const { matchWebhookToken, matchAskToken, queryParams } = require('./lib/webhook');
 const {
@@ -44,6 +45,15 @@ const { pushNotifySettings, buildPushPayload } = require('./lib/notify-push');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
 // więc zmiana ustawienia działa bez restartu.
+// Kanał aktualizacji z state (stable/beta), env CLAUDE_CRON_REF wygrywa (instancja testowa).
+function resolveUpdateChannel() {
+  return updateChannel.resolveChannel({
+    envRef: process.env.CLAUDE_CRON_REF,
+    stateValue: db.getState(updateChannel.STATE_KEY),
+  });
+}
+updater.setChannelResolver(resolveUpdateChannel);
+
 const keepAwake = createKeepAwake({ readMode: () => normalizeKeepAwakeMode(db.getState(KEEP_AWAKE_STATE_KEY)) });
 
 // === MIME types ===
@@ -374,6 +384,22 @@ async function handleApi(req, res) {
       }
       const config = resolveNotifyConfig(db.getState, process.env);
       return json(res, buildMaskedNotifySettings(config));
+    }
+  }
+
+  // GET/PUT /api/settings/update-channel — stable (domyślny) / beta. Prywatny jak cały
+  // dashboard; PUT za guardem cross-origin. Zmiana kanału czyści cache sprawdzenia.
+  if (urlPath === '/api/settings/update-channel') {
+    if (method === 'PUT') {
+      const body = await parseBody(req);
+      if (!updateChannel.CHANNELS.includes(body.channel)) {
+        return error(res, `channel: oczekiwano jednego z ${updateChannel.CHANNELS.join(', ')}`);
+      }
+      db.setState(updateChannel.STATE_KEY, body.channel);
+      updater.setChannelResolver(resolveUpdateChannel); // czyści cache sprawdzenia
+    }
+    if (method === 'GET' || method === 'PUT') {
+      return json(res, { ...resolveUpdateChannel(), channels: updateChannel.CHANNELS });
     }
   }
 

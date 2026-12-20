@@ -25,7 +25,7 @@ $NodeVersion = "22.17.0"
 # GitHuba i nie mowi, CO faktycznie rozpakowalismy. Override URL-a przez env
 # (test z brancha przed mergem, forki, mirrory) pomija rozstrzyganie.
 $RepoSlug  = if ($env:CLAUDE_CRON_REPO_SLUG) { $env:CLAUDE_CRON_REPO_SLUG } else { "AIBiz-Automatyzacje/claude-cron" }
-$RepoRef   = if ($env:CLAUDE_CRON_REF) { $env:CLAUDE_CRON_REF } else { "main" }
+$RepoRef   = if ($env:CLAUDE_CRON_REF) { $env:CLAUDE_CRON_REF } else { "stable" }
 $ZipUrl    = if ($env:CLAUDE_CRON_ZIP_URL) { $env:CLAUDE_CRON_ZIP_URL } else { "" }
 $ZipTopDir = if ($env:CLAUDE_CRON_ZIP_TOPDIR) { $env:CLAUDE_CRON_ZIP_TOPDIR } else { "" }
 
