@@ -127,3 +127,13 @@ test('zła polityka limitu → 400; capabilities kroku 5', async () => {
   const { capabilities } = (await call('GET', '/api/status')).body;
   for (const name of ['jobs.limit-policy', 'runs.skipped', 'usage.limits']) assert.ok(capabilities.includes(name), name);
 });
+
+test('skrypt sprawdzający (#16): zapis przez API, czyszczenie, zła ścieżka → 400, capability', async () => {
+  const job = (await call('POST', '/api/jobs', { name: 'Skrzynka', arguments: 'x', check_script: ' scripts/sprawdz.js ' })).body;
+  assert.equal(job.check_script, 'scripts/sprawdz.js');
+  const cleared = (await call('PUT', `/api/jobs/${job.id}`, { check_script: '' })).body;
+  assert.equal(cleared.check_script, '');
+  assert.equal((await call('POST', '/api/jobs', { name: 'x', arguments: 'y', check_script: '-e' })).status, 400);
+  const { capabilities } = (await call('GET', '/api/status')).body;
+  assert.ok(capabilities.includes('jobs.check-script'));
+});
