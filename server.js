@@ -20,7 +20,7 @@ const scheduler = require('./lib/scheduler');
 const executor = require('./lib/executor');
 const skills = require('./lib/skills');
 const platform = require('./lib/platform');
-const keepAwake = require('./lib/keep-awake');
+const { createKeepAwake, normalizeMode: normalizeKeepAwakeMode, MODES: KEEP_AWAKE_MODES, STATE_KEY: KEEP_AWAKE_STATE_KEY } = require('./lib/keep-awake');
 const inboxSeed = require('./lib/inbox-seed');
 const inboxDb = require('./lib/inbox-db');
 const { isInboxHub } = require('./lib/inbox-hub');
@@ -41,6 +41,10 @@ const {
 const inboxBlobs = require('./lib/inbox-blobs');
 const { resolveNotifyConfig, buildMaskedNotifySettings, sanitizeNotifySettings } = require('./lib/notify-config');
 const { pushNotifySettings, buildPushPayload } = require('./lib/notify-push');
+
+// Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
+// więc zmiana ustawienia działa bez restartu.
+const keepAwake = createKeepAwake({ readMode: () => normalizeKeepAwakeMode(db.getState(KEEP_AWAKE_STATE_KEY)) });
 
 // === MIME types ===
 const MIME = {
@@ -373,6 +377,22 @@ async function handleApi(req, res) {
     }
   }
 
+  // GET/PUT /api/settings/power — keep-awake (always / on_ac / off). Prywatny jak cały
+  // dashboard; PUT za wspólnym guardem cross-origin. Panel w przeglądarce go nie używa
+  // (zamrożony) — to API dla Launchera.
+  if (urlPath === '/api/settings/power') {
+    if (method === 'GET') return json(res, keepAwake.status());
+    if (method === 'PUT') {
+      const body = await parseBody(req);
+      if (!KEEP_AWAKE_MODES.includes(body.keep_awake)) {
+        return error(res, `keep_awake: oczekiwano jednego z ${KEEP_AWAKE_MODES.join(', ')}`);
+      }
+      db.setState(KEEP_AWAKE_STATE_KEY, body.keep_awake);
+      keepAwake.refresh();
+      return json(res, keepAwake.status());
+    }
+  }
+
   // GET/PUT /api/settings/concurrency — limit równoległych runów (state.max_concurrent).
   // PRYWATNY (za guardem XFF jak cały dashboard): wartość steruje zużyciem wspólnego okna
   // planu Claude na TEJ maszynie, więc nie ma powodu, by dało się ją zmienić z internetu.
@@ -467,6 +487,7 @@ async function handleApi(req, res) {
       today_failed: todayStats.failed,
       next,
       autostart,
+      keep_awake: keepAwake.status(),
     });
   }
 
@@ -1241,7 +1262,7 @@ server.listen(PORT, () => {
   console.log(`   Press Ctrl+C to stop\n`);
 });
 
-// Prevent Windows sleep (no-op on Mac/Linux)
+// Blokada uśpienia według ustawienia (lib/keep-awake.js); Linux/VPS = no-op.
 keepAwake.start();
 
 // Graceful shutdown

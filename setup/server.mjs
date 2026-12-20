@@ -13,8 +13,8 @@ export const SERVER_POLL_ATTEMPTS = 20;
 export const SERVER_POLL_INTERVAL_MS = 500;
 
 // === I/O shell: spawn detached serwera portable Nodem (reuse wzorca z buildHookSource) ===
-// cwd=REPO_DIR, --disable-warning, detached+unref (proces przeżyje setup). Na darwin
-// caffeinate trzyma Maca wybudzonego, póki serwer żyje (guard platformy). CLAUDE_CRON_PORT
+// cwd=REPO_DIR, --disable-warning, detached+unref (proces przeżyje setup). Blokadę uśpienia
+// robi sam serwer według ustawienia (lib/keep-awake.js), nie setup. CLAUDE_CRON_PORT
 // jawnie w env — setup ma w process.env świeżą wartość, ale zapis do RC/rejestru nie
 // dotyczy TEGO procesu na wszystkich ścieżkach; jawny przekaz nie zostawia miejsca na drift.
 export function spawnServer(nodeBin, repoDir, port) {
@@ -25,12 +25,6 @@ export function spawnServer(nodeBin, repoDir, port) {
     stdio: 'ignore',
   });
   child.unref();
-  if (process.platform === 'darwin' && child.pid) {
-    spawn('caffeinate', ['-w', String(child.pid)], {
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
-  }
 }
 
 // === I/O shell: poll dashboardu aż odpowie albo wyczerpie limit prób (nie crashuje) ===

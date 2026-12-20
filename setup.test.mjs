@@ -359,10 +359,11 @@ test('buildHookSource zawiera ścieżkę repo jako cwd detached procesu', () => 
   assert.ok(source.includes('/repo/claude-cron'), 'hook musi znać cwd repo');
 });
 
-test('buildHookSource trzyma guard darwin dla caffeinate', () => {
+// Zmiana zachowania (krok 1, keep-awake jako ustawienie): blokadę uśpienia robi serwer
+// według trybu z ustawień — caffeinate z hooka ignorowałby tryb „off”.
+test('buildHookSource nie odpala caffeinate (blokada uśpienia należy do serwera)', () => {
   const source = buildHookSource('/repo', '/repo/.node/x/bin/node');
-  assert.ok(source.includes("process.platform === 'darwin'"), 'caffeinate pod guardem darwin');
-  assert.ok(source.includes('caffeinate'));
+  assert.ok(!source.includes('caffeinate'));
 });
 
 // === detectPortableNodeBin — execPath-match vs fallback (logika R7) ===

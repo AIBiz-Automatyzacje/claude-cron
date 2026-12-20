@@ -551,3 +551,19 @@ test('status spoza whitelisty daje 400 — także pod adresem z ukośnikiem na k
     assert.ok(ok.body.every((r) => r.status === 'success'), `${path} zwrócił runy o innym statusie`);
   }
 });
+
+// Keep-awake jako ustawienie (krok 1): API dla Launchera, panel w przeglądarce go nie używa.
+test('GET/PUT /api/settings/power: tryb zapisany w state, zły tryb → 400, stan w /api/status', async () => {
+  const bad = await api('/api/settings/power', { method: 'PUT', body: { keep_awake: 'zawsze' } });
+  assert.equal(bad.status, 400);
+
+  const put = await api('/api/settings/power', { method: 'PUT', body: { keep_awake: 'off' } });
+  assert.equal(put.status, 200);
+  assert.equal(put.body.mode, 'off');
+  assert.equal(put.body.active, false);
+
+  const got = await api('/api/settings/power');
+  assert.equal(got.body.mode, 'off');
+  assert.equal((await getStatus()).keep_awake.mode, 'off');
+  assert.equal(typeof (await getStatus()).pid, 'number');
+});
