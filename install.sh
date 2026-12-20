@@ -546,10 +546,10 @@ handoff_to_setup() {
   # otworzyć (macOS bez terminala kontrolującego) — a nieudany `exec ... < /dev/tty`
   # kończy instalację twardym błędem zamiast wejść w ścieżkę nieinteraktywną.
   if has_tty; then
-    exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$REPO_DIR/setup.mjs" < "$INSTALL_TTY"
+    exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$REPO_DIR/setup.mjs" "$@" < "$INSTALL_TTY"
   else
     warn "Brak terminala — setup uruchamiam bez interaktywnego stdin (środowisko nieinteraktywne)."
-    exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$REPO_DIR/setup.mjs"
+    exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$REPO_DIR/setup.mjs" "$@"
   fi
 }
 
@@ -575,7 +575,9 @@ main() {
 
   ensure_portable_node
   ensure_dependencies
-  handoff_to_setup
+  # Flagi (--yes --workspace … --port auto) idą do setup.mjs bez zmian; przy curl|bash
+  # przez `bash -s -- --yes …`.
+  handoff_to_setup "$@"
 }
 
 # Test harness może wczytać tylko funkcje (CLAUDE_CRON_LIB_ONLY=1),
