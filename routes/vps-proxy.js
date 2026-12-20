@@ -3,7 +3,14 @@
 
 const http = require('node:http');
 const { VPS_API_URL } = require('../lib/config');
+const db = require('../lib/db');
+const { resolveVpsToken } = require('../lib/api-token');
 const { NOT_HANDLED, json, error, parseBody } = require('./http');
+
+function vpsHeaders() {
+  const token = resolveVpsToken(db.getState);
+  return token ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } : { 'Content-Type': 'application/json' };
+}
 
 function proxyToVps(req, res, targetPath) {
   if (!VPS_API_URL) {
@@ -16,7 +23,8 @@ function proxyToVps(req, res, targetPath) {
     port: url.port,
     path: url.pathname + url.search,
     method: req.method,
-    headers: { 'Content-Type': 'application/json' },
+    // Token serwera dokłada proxy — przeglądarka nigdy go nie widzi (jak sekrety powiadomień).
+    headers: vpsHeaders(),
     timeout: 30000,
   };
 
