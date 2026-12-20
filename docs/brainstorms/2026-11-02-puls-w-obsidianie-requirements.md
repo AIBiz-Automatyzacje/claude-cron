@@ -23,10 +23,10 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 | Gałąź `v2` na GitHubie | ✅ instancja testowa, atrapa CLI, kopia bazy, instrukcja [`docs/operator/srodowisko-v2.md`](../operator/srodowisko-v2.md) |
 | Worktree `~/Documents/Kodowanie/claude-cron-dev` (gałąź `v2`) | ✅ założony, `npm ci` zrobione, instancja testowa sprawdzona na 7787 (produkcja na 7777 bez restartu) |
 | Testowy vault `~/puls-test-vault` | ✅ tworzony przez `scripts/dev/test-instance.sh` |
-| Serwer przełączony na `stable` | ⏳ **do zrobienia przez Kacpra** (komendy w `docs/operator/srodowisko-v2.md`, sekcja o serwerze). Do tego czasu nocny cron serwera bierze `main`, więc na `main` nie wolno wpuścić kodu 2.0 |
+| Serwer przełączony na `stable` | ✅ 20.12 (na prośbę Kacpra): `## stable...origin/stable`, rewizja `64aad1d`, bez restartu. Nocny `git pull` idzie teraz za `stable`. Wpis crona u roota niesprawdzony (wymaga hasła) |
 
 **Następny krok**
-1. Kacper przełącza serwer na `stable`.
+1. ~~Kacper przełącza serwer na `stable`.~~ Zrobione 20.12.
 2. Start kroku 1 na `v2`, w worktree `claude-cron-dev`: najpierw refaktor `setup.mjs` bez zmiany zachowania (osobny commit, `npm test` zielony przed i po), potem tryb instalacji bez pytań, autostart systemowy z migracją z hooka, keep-awake jako ustawienie, kanał `stable` w updaterze, cron serwera przez updater, usunięcie `ACAO: *`, dokończenie przebiegu przerwanego restartem (#17). Zagrożenia #1–#9.
 3. Przy okazji kroku 1: luka o wysokiej wadze w `js-yaml` (zależność pośrednia przez `gray-matter`; spreparowany plik może mocno obciążyć procesor), zgłoszona przez `npm ci` 20.12. Naprawa na `v2`, nie na produkcji.
 
