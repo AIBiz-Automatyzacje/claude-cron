@@ -10,6 +10,8 @@ describe('needsUpdate', () => {
 
   it('nowy commit albo inna gałąź (main → stable) = aktualizacja', () => {
     assert.equal(needsUpdate({ head: 'a', fetched: 'b', branch: 'stable', ref: 'stable' }), true);
+    // Powrót z bety na stable: starszy kod na zmigrowanej bazie = nie cofamy.
+    assert.equal(needsUpdate({ head: 'b', fetched: 'a', branch: 'beta', ref: 'stable', isOlder: true }), false);
     assert.equal(needsUpdate({ head: 'a', fetched: 'a', branch: 'main', ref: 'stable' }), true);
   });
 });

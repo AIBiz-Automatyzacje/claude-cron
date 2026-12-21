@@ -28,12 +28,13 @@ function handleRunsList(res, params) {
   const job_id = parseJobIdParam(params);
   if (job_id === null) return error(res, 'Invalid job ID');
   const hideRoutine = params.get('hide_routine') === '1';
+  const hideQuiet = params.get('hide_quiet') === '1';
   const fields = params.get('fields') || undefined;
   // Status z whitelisty: literówka („succes") ma dać 400, nie cichą pustą listę
   // udającą „nic takiego nie ma". Brak parametru = bez filtra, jak dotąd.
   const status = params.get('status') || undefined;
   if (status && !RUN_STATUSES.includes(status)) return error(res, `Invalid status: ${status}`);
-  return json(res, db.getRuns({ limit: limit ?? 50, offset: offset ?? 0, job_id, status, hideRoutine, fields }));
+  return json(res, db.getRuns({ limit: limit ?? 50, offset: offset ?? 0, job_id, status, hideRoutine, hideQuiet, fields }));
 }
 
 async function handle(req, res, { method, path: urlPath, segments, params }, ctx) {
@@ -77,8 +78,10 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
     // getter pojedynczego runu, payload jest tu produktem ubocznym i nie wychodzi na zewnątrz.
     if (!db.getRunWithPayload(runId)) return error(res, 'Run not found', 404);
 
-    // killed:false = run nie jest aktywny (skończył się sekundę wcześniej albo stoi
-    // w kolejce). To NIE jest błąd klienta — stan zmienił się między odczytem a kliknięciem,
+    // Przebieg z kolejki (np. czekający na reset limitu) nie ma procesu — wypada z kolejki.
+    if (db.cancelQueuedRun(runId)) return json(res, { killed: true, cancelled: true });
+
+    // killed:false = run nie jest aktywny (skończył się sekundę wcześniej). To NIE jest błąd klienta — stan zmienił się między odczytem a kliknięciem,
     // więc oddajemy 200 z prawdą o wyniku zamiast udawać, że żądanie było niepoprawne.
     const killed = executor.killRun(runId);
     return json(res, { killed });

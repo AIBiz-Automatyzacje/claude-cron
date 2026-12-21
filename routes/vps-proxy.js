@@ -29,11 +29,12 @@ function proxyToVps(req, res, targetPath) {
   };
 
   const proxy = http.request(options, (proxyRes) => {
-    let body = '';
-    proxyRes.on('data', chunk => body += chunk);
+    // Bufory, nie sklejanie tekstu: polski znak na granicy chunków zamieniał się w „��”.
+    const chunks = [];
+    proxyRes.on('data', chunk => chunks.push(chunk));
     proxyRes.on('end', () => {
       res.writeHead(proxyRes.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(body);
+      res.end(Buffer.concat(chunks));
     });
   });
 
@@ -52,9 +53,9 @@ function proxyToVps(req, res, targetPath) {
   });
 
   if (req.method !== 'GET' && req.method !== 'DELETE') {
-    let reqBody = '';
-    req.on('data', chunk => reqBody += chunk);
-    req.on('end', () => proxy.end(reqBody));
+    const reqChunks = [];
+    req.on('data', chunk => reqChunks.push(chunk));
+    req.on('end', () => proxy.end(Buffer.concat(reqChunks)));
   } else {
     proxy.end();
   }

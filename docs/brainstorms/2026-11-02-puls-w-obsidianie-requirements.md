@@ -16,6 +16,8 @@ Spec dla `claude-cron` i `obsidian-claude-launcher`. Plan zaakceptowany przez Ka
 | 4. Harmonogram, Użycie, Historia, Ustawienia | #34 model + powiadomienia, #35 tokeny, `/api/usage`, `/api/schedule` | #3: cztery ekrany |
 | 5. Scheduler i limity | #36 ciche rutyny, #37 limit konta (wstrzymanie, `--resume`, wait/skip), #38 skrypt sprawdzający (#16), #39 pominięte jako jeden wpis (#10), #40 aktualizacja w przerwie (#11), #41 odporność timera (#18, #19) | #4 powiadomienia i Limity konta, #5 skrypt sprawdzający i okno pominięć, #6 aktualizacja w przerwie |
 
+**Audyt całości (21.12):** poprawki kolejki, restartu, limitów, bezpieczeństwa API, aktualizacji (brak cofania bety do `stable`), szybkości kalendarza i widoków Launchera. Keep-awake zgodnie z ustaleniem 1: domyślnie tylko na zasilaczu, na Windowsie Power Request API.
+
 Testy przy każdym PR: jednostkowe, `[Własność]` (fast-check), e2e HTTP na żywym procesie z atrapą CLI, różnicowe tras (`scripts/dev/porownaj-trasy.mjs`) przy zmianach routera i schematu.
 
 **Poza zakresem tej rundy (świadomie):** status „Wymaga uwagi” (Puls nie ma dziś zdarzenia, które by go ustawiało — przebiegi idą z `--dangerously-skip-permissions`), diagnostyka #13, czekanie na sieć po wybudzeniu #20 ponad obecną karencję 45 s (R11), #21 wznowienie tylko na tym samym koncie (dziś: nieudane wznowienie = przebieg od nowa).

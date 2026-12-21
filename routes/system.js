@@ -17,6 +17,19 @@ const { NOT_HANDLED, json, error, parseBody } = require('./http');
 // Katalog instalacji = katalog nad routes/ (dawniej __dirname w server.js).
 const REPO_DIR = path.resolve(__dirname, '..');
 
+// Stan autostartu to synchroniczny `launchctl`/`schtasks` (dziesiątki ms blokady), a panel
+// i Launcher pytają o /api/status co kilka sekund. Zmienia go tylko instalator, więc pół
+// minuty opóźnienia niczego nie ukrywa.
+const AUTOSTART_TTL_MS = 30_000;
+let autostartCache = null;
+
+function autostartStatus(now = Date.now()) {
+  if (!autostartCache || now - autostartCache.at >= AUTOSTART_TTL_MS) {
+    autostartCache = { at: now, value: platform.getStatus() };
+  }
+  return autostartCache.value;
+}
+
 async function handle(req, res, { method, path: urlPath, segments, params }, ctx) {
   const { keepAwake, currentIsInboxHub } = ctx;
 
@@ -75,7 +88,7 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
     const currentRun = currentRuns[0] || null;
     const queued = db.getQueuedRuns();
     const allJobs = db.getAllJobs();
-    const autostart = platform.getStatus();
+    const autostart = autostartStatus();
     const todayStats = db.getTodayRunStats();
     // Statbar pomija joby rutynowe (np. inbox sync co minutę) — nie zdominują "Następne".
     const next = computeNextRun(allJobs.filter(j => !j.routine), scheduler.getNextRun);
