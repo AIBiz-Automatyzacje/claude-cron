@@ -13,14 +13,37 @@ function error(res, msg, status = 400) {
   json(res, { error: msg }, status);
 }
 
-async function parseBody(req) {
-  return new Promise((resolve) => {
-    let body = '';
-    req.on('data', chunk => body += chunk);
+// Limit ciała JSON. Webhook jest publiczny (Tailscale Funnel), a ciało trzymamy w pamięci
+// i zapisujemy w bazie — bez limitu jedno żądanie mogło wywrócić cały scheduler.
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super('Payload too large');
+    this.status = 413;
+  }
+}
+
+async function parseBody(req, { maxBytes = MAX_JSON_BODY_BYTES } = {}) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        // Reszta zostaje w buforach gniazda; zamyka je odpowiedź 413 w server.js.
+        req.pause();
+        reject(new BodyTooLargeError());
+        return;
+      }
+      chunks.push(chunk);
+    });
+    // Dekodowanie całości naraz: sklejanie chunków jako tekstu psuło polskie znaki na granicy.
     req.on('end', () => {
-      try { resolve(JSON.parse(body)); }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch { resolve({}); }
     });
+    req.on('error', reject);
   });
 }
 
@@ -64,4 +87,4 @@ function parseJobIdParam(params) {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-module.exports = { NOT_HANDLED, json, error, parseBody, parseJobIdParam, isCrossOriginRequest, matchRoute };
+module.exports = { NOT_HANDLED, json, error, parseBody, BodyTooLargeError, MAX_JSON_BODY_BYTES, parseJobIdParam, isCrossOriginRequest, matchRoute };

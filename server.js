@@ -26,6 +26,7 @@ const { PORT, PUBLIC_DIR, WEBHOOK_ENABLED, WEBHOOK_BASE_URL, ASK_ENABLED } = req
 const ask = require('./lib/ask');
 const db = require('./lib/db');
 const scheduler = require('./lib/scheduler');
+const executor = require('./lib/executor');
 const { createKeepAwake, normalizeMode: normalizeKeepAwakeMode, STATE_KEY: KEEP_AWAKE_STATE_KEY } = require('./lib/keep-awake');
 const inboxSeed = require('./lib/inbox-seed');
 const inboxDb = require('./lib/inbox-db');
@@ -56,7 +57,8 @@ try {
   console.error(`[api-token] Nie odczytałem ani nie utworzyłem tokenu API: ${err.message}`);
 }
 const INSTANCE_FILE = instanceFile.instanceFilePath(require('./lib/config').DB_PATH);
-const { NOT_HANDLED, json, error, parseBody, matchRoute, isCrossOriginRequest } = require('./routes/http');
+const { isAllowedHost } = require('./lib/host-guard');
+const { NOT_HANDLED, json, error, parseBody, BodyTooLargeError, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
 // więc zmiana ustawienia działa bez restartu.
@@ -235,7 +237,7 @@ async function handleWebhook(req, res, token) {
     webhook_payload: payload,
   });
 
-  scheduler.processQueue();
+  scheduler.processQueue().catch((err) => console.error('[webhook] processQueue:', err.message));
 
   console.log(`[webhook] Job "${job.name}" triggered via webhook (run #${run.id})`);
   return json(res, { ok: true, run_id: run.id, job_name: job.name });
@@ -663,13 +665,25 @@ const server = http.createServer(async (req, res) => {
       return error(res, 'API token required', 401);
     }
 
+    // DNS rebinding (opis w lib/host-guard.js): Origin i Host obcej strony są wtedy zgodne,
+    // więc guard cross-origin jej nie zatrzyma.
+    if (!isAllowedHost({ host: req.headers.host, remoteAddress: req.socket.remoteAddress })) {
+      return error(res, 'Unknown Host header', 403);
+    }
+
     if (req.url.startsWith('/api/')) {
       await handleApi(req, res);
     } else {
       serveStatic(res, req.url, req.headers);
     }
   } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      closeSocketAfterResponse(req, res);
+      return error(res, err.message, err.status);
+    }
+    if (req.destroyed && !req.complete) return; // klient zerwał żądanie w połowie ciała
     console.error('[server] Error:', err);
+    if (res.headersSent) return res.destroy();
     error(res, 'Internal server error', 500);
   }
 });
@@ -681,47 +695,6 @@ const conn = db.getDb();
 
 // Smoke-test typów: fail-fast gdy node:sqlite zwraca agregaty jako nie-number (R4)
 db.assertDbReturnsNumbers(conn);
-
-// Reaper: osierocone runy 'running' z przerwanego procesu → 'killed' (gasi wiszący kill-bar)
-const reapedRuns = db.reapOrphanedRuns();
-if (reapedRuns.length > 0) console.log(`[reaper] Oznaczono ${reapedRuns.length} przerwany(ch) run(ów) jako zatrzymane`);
-
-// Runy teczki ask wśród zebranych → ❌ „przerwane przez restart" na komunikator (R7 „nigdy
-// cisza"); zwykłe joby dalej tylko log powyżej. Wysyłka fire-and-forget wewnątrz modułu ask
-// (pad kanału nie blokuje startu), kontrakt notifyRunOutcome/„killed milczy" nietknięty.
-ask.notifyInterruptedAskRuns(reapedRuns);
-
-// Seed joba inbox sync (S-2: brak joba = cicha śmierć Skrzynki) — tylko gdy inbox
-// skonfigurowany; fire-and-forget, nie blokuje startu.
-// Który job powstaje, rozstrzyga rola maszyny (state.inbox_role) — log ma mówić prawdę o tym,
-// co faktycznie zaseedowano, a nie zawsze o syncu.
-const SEEDED_JOB_NAMES = {
-  'seeded:sync': inboxSeed.JOB_NAME,
-  'seeded:auto-reply': inboxSeed.ASSISTANT_JOB_NAME,
-};
-// onJobCreated: seed jest ASYNC, a `scheduler.start()` niżej leci synchronicznie — czyta
-// więc listę jobów, w której świeżo zaseedowanego joba jeszcze nie ma. Bez przeplanowania
-// job stoi z `next_run: null` i zero runów aż do następnego restartu daemona (potwierdzone
-// na VPS-ie 27.07: 1,5 h działania, zero uruchomień auto-reply). Hak jest bezpieczny przy
-// starcie: gdy odpala się przed `scheduler.start()`, ten i tak zaplanuje wszystko od nowa.
-inboxSeed.seedInboxSyncJob({ onJobCreated: () => scheduler.rescheduleAll() }).then((result) => {
-  const jobName = SEEDED_JOB_NAMES[result];
-  if (jobName) console.log(`[seed] Utworzono job "${jobName}" (inbox skonfigurowany, joba brakowało)`);
-});
-
-// Starter-taski przy KAŻDYM boocie (decyzja 07.08: „aktualizacje i instalacje pilnują
-// podstawowych tasków") — aktualizacja pullem/przyciskiem nie odpala setup.mjs, więc nowe
-// szablony docierały tylko do świeżych instalacji. Sentinel per task = skasowany przez
-// usera nie wraca; rola `agent` (VPS) pomijana w środku. Seed nie może ubić startu daemona.
-try {
-  const { seedStarterJobsAtBoot } = require('./lib/starter-jobs');
-  const starter = seedStarterJobsAtBoot({ onJobCreated: () => scheduler.rescheduleAll() });
-  if (starter.added.length > 0) {
-    console.log(`[seed] Dodano starter-taski: ${starter.added.join(', ')}`);
-  }
-} catch (err) {
-  console.error(`[seed] Seed starter-tasków przy boocie padł: ${err.message}`);
-}
 
 // Adres huba skrzynki czytany RAZ przy starcie — rozstrzyga `is_inbox_hub` w /api/env.
 // Nie przez `loadEnv()`, bo ten mutuje `process.env`, a script-joby dziedziczą env daemona
@@ -736,27 +709,87 @@ import('./scripts/inbox/env-loader.mjs')
   })
   .catch(() => { /* brak pliku sekretu = maszyna bez skrzynki = nie hub */ });
 
-// Start scheduler
-scheduler.start();
+// Wszystko, co rusza rutyny, startuje DOPIERO po zajęciu portu. Drugi proces na tym samym
+// porcie (ręczny `npm start` obok autostartu, setup w trakcie działania) odpalał wcześniej
+// reaper na żywych przebiegach pierwszego, ponawiał je i dopiero potem padał na EADDRINUSE.
+// Callback `listen` jest synchroniczny, więc żadne żądanie nie wyprzedzi tej funkcji.
+function boot() {
+  // Reaper: osierocone runy 'running' z przerwanego procesu → 'killed' (gasi wiszący kill-bar)
+  const reapedRuns = db.reapOrphanedRuns();
+  if (reapedRuns.length > 0) console.log(`[reaper] Oznaczono ${reapedRuns.length} przerwany(ch) run(ów) jako zatrzymane`);
 
-// #11: aktualizacja w przerwie między przebiegami (macOS/Windows; serwer ma nocny cron).
-require('./lib/idle-update').startIdleUpdates({ updater, executor: require('./lib/executor') });
+  // Runy teczki ask wśród zebranych → ❌ „przerwane przez restart" na komunikator (R7 „nigdy
+  // cisza"); zwykłe joby dalej tylko log powyżej. Wysyłka fire-and-forget wewnątrz modułu ask
+  // (pad kanału nie blokuje startu), kontrakt notifyRunOutcome/„killed milczy" nietknięty.
+  ask.notifyInterruptedAskRuns(reapedRuns);
 
-// #17: jedna ponowna próba rutyn przerwanych restartem (po starcie schedulera — enqueue
-// budzi jego kolejkę). Decyzja i wyjątki opisane w lib/resume-interrupted.js.
-for (const jobId of resumeInterrupted.selectResumableJobIds(reapedRuns, db.getJob)) {
-  console.log(`[reaper] Ponawiam przerwaną rutynę #${jobId} (jedna próba, z dopiskiem w prompcie)`);
-  scheduler.enqueueJob(jobId, resumeInterrupted.RESUME_TRIGGER);
+  // Seed joba inbox sync (S-2: brak joba = cicha śmierć Skrzynki) — tylko gdy inbox
+  // skonfigurowany; fire-and-forget, nie blokuje startu.
+  // Który job powstaje, rozstrzyga rola maszyny (state.inbox_role) — log ma mówić prawdę o tym,
+  // co faktycznie zaseedowano, a nie zawsze o syncu.
+  const SEEDED_JOB_NAMES = {
+    'seeded:sync': inboxSeed.JOB_NAME,
+    'seeded:auto-reply': inboxSeed.ASSISTANT_JOB_NAME,
+  };
+  // onJobCreated: seed jest ASYNC, a `scheduler.start()` niżej leci synchronicznie — czyta
+  // więc listę jobów, w której świeżo zaseedowanego joba jeszcze nie ma. Bez przeplanowania
+  // job stoi z `next_run: null` i zero runów aż do następnego restartu daemona (potwierdzone
+  // na VPS-ie 27.07: 1,5 h działania, zero uruchomień auto-reply). Hak jest bezpieczny przy
+  // starcie: gdy odpala się przed `scheduler.start()`, ten i tak zaplanuje wszystko od nowa.
+  inboxSeed.seedInboxSyncJob({ onJobCreated: () => scheduler.rescheduleAll() }).then((result) => {
+    const jobName = SEEDED_JOB_NAMES[result];
+    if (jobName) console.log(`[seed] Utworzono job "${jobName}" (inbox skonfigurowany, joba brakowało)`);
+  });
+
+  // Starter-taski przy KAŻDYM boocie (decyzja 07.08: „aktualizacje i instalacje pilnują
+  // podstawowych tasków") — aktualizacja pullem/przyciskiem nie odpala setup.mjs, więc nowe
+  // szablony docierały tylko do świeżych instalacji. Sentinel per task = skasowany przez
+  // usera nie wraca; rola `agent` (VPS) pomijana w środku. Seed nie może ubić startu daemona.
+  try {
+    const { seedStarterJobsAtBoot } = require('./lib/starter-jobs');
+    const starter = seedStarterJobsAtBoot({ onJobCreated: () => scheduler.rescheduleAll() });
+    if (starter.added.length > 0) {
+      console.log(`[seed] Dodano starter-taski: ${starter.added.join(', ')}`);
+    }
+  } catch (err) {
+    console.error(`[seed] Seed starter-tasków przy boocie padł: ${err.message}`);
+  }
+
+  // #17: jedna ponowna próba rutyn przerwanych restartem. Do kolejki PRZED startem
+  // schedulera: wykrywanie zaległych cykli widzi wtedy czekające dokończenie i nie dokłada
+  // drugiego przebiegu tej samej rutyny. Decyzja i wyjątki: lib/resume-interrupted.js.
+  for (const jobId of resumeInterrupted.selectResumableJobIds(reapedRuns, db.getJob)) {
+    console.log(`[reaper] Ponawiam przerwaną rutynę #${jobId} (jedna próba, z dopiskiem w prompcie)`);
+    db.createRun({ job_id: jobId, trigger_type: resumeInterrupted.RESUME_TRIGGER });
+  }
+
+  scheduler.start();
+
+  // #11: aktualizacja w przerwie między przebiegami (macOS/Windows; serwer ma nocny cron).
+  require('./lib/idle-update').startIdleUpdates({ updater, executor });
+
+  // Retencja bajtów załączników skrzynki (R11) — przemiatanie IN-PROCESS na hubie, świadomie
+  // nie jako script-job: drugi proces otwierałby drugie połączenie do `inbox.db` w trakcie
+  // transferów. Guard jest FUNKCJĄ liczoną przy każdym przemiataniu, nie wartością z linii
+  // startu: `inboxHubUrl` wypełnia asynchroniczny import wyżej, a lista członków zmienia się
+  // w locie — policzony raz odpowiadałby na stan sprzed odczytu pliku sekretu.
+  inboxRetention.startInboxRetention({ isHub: currentIsInboxHub });
+
+  // Blokada uśpienia według ustawienia (lib/keep-awake.js); Linux/VPS = no-op.
+  keepAwake.start();
 }
 
-// Retencja bajtów załączników skrzynki (R11) — przemiatanie IN-PROCESS na hubie, świadomie
-// nie jako script-job: drugi proces otwierałby drugie połączenie do `inbox.db` w trakcie
-// transferów. Guard jest FUNKCJĄ liczoną przy każdym przemiataniu, nie wartością z linii
-// startu: `inboxHubUrl` wypełnia asynchroniczny import wyżej, a lista członków zmienia się
-// w locie — policzony raz odpowiadałby na stan sprzed odczytu pliku sekretu.
-inboxRetention.startInboxRetention({ isHub: currentIsInboxHub });
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[server] Port ${PORT} jest zajęty — Puls już tu działa albo używa go inny program. Ten proces kończy pracę.`);
+  } else {
+    console.error(`[server] Nie mogę nasłuchiwać na porcie ${PORT}: ${err.message}`);
+  }
+  process.exit(1);
+});
 
 server.listen(PORT, () => {
+  boot();
   // Wersja, która przepracowała 5 minut, jest potwierdzona — od teraz to ona jest celem
   // ewentualnego powrotu (zagrożenie #9).
   if (SUPERVISED) {
@@ -776,25 +809,34 @@ server.listen(PORT, () => {
   console.log(`   Press Ctrl+C to stop\n`);
 });
 
-// Blokada uśpienia według ustawienia (lib/keep-awake.js); Linux/VPS = no-op.
-keepAwake.start();
+// Zamykanie: przerwane przebiegi zostają w bazie jako 'running', a następny start decyduje,
+// które ponowić (#17). Proces nie czeka na połączenia keep-alive panelu — launchd i systemd
+// dobiłyby go po swoim limicie, a w tym czasie nic by nie działało.
+const SHUTDOWN_GRACE_MS = 2000;
+let isShuttingDown = false;
 
-// Graceful shutdown
-process.on('SIGINT', () => {
-  console.log('\n[shutdown] Stopping...');
+function shutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\n[shutdown] ${signal}: zatrzymuję Pulsa`);
   instanceFile.removeInstanceFile(INSTANCE_FILE, process.pid);
   keepAwake.stop();
   scheduler.stop();
   inboxRetention.stopInboxRetention();
+  const interrupted = executor.shutdown();
+  if (interrupted) console.log(`[shutdown] Przerwane przebiegi: ${interrupted} (po starcie ruszą według ustawień rutyn)`);
   db.close();
-  server.close(() => process.exit(0));
-});
+  const exit = () => {
+    // Agent, który zignorował SIGTERM, pracowałby dalej równolegle z ponowieniem.
+    executor.signalAll('SIGKILL');
+    process.exit(0);
+  };
+  const waitUntil = Date.now() + SHUTDOWN_GRACE_MS;
+  server.close();
+  server.closeAllConnections();
+  const poll = () => (!executor.hasLiveProcesses() || Date.now() >= waitUntil ? exit() : setTimeout(poll, 50));
+  poll();
+}
 
-process.on('SIGTERM', () => {
-  instanceFile.removeInstanceFile(INSTANCE_FILE, process.pid);
-  keepAwake.stop();
-  scheduler.stop();
-  inboxRetention.stopInboxRetention();
-  db.close();
-  server.close(() => process.exit(0));
-});
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

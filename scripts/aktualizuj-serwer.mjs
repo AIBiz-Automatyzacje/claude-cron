@@ -20,8 +20,10 @@ export const IDLE_POLL_MS = 30_000;
 const SERVICE_NAME = 'claude-cron';
 const CHANNELS = ['stable', 'beta'];
 
-// Czysta decyzja: czy jest co aktualizować.
-export function needsUpdate({ head, fetched, branch, ref }) {
+// Czysta decyzja: czy jest co aktualizować. `isOlder` = pobrany commit jest przodkiem
+// zainstalowanego (np. powrót z bety na stable) — nie cofamy kodu, który zmigrował już bazę.
+export function needsUpdate({ head, fetched, branch, ref, isOlder = false }) {
+  if (isOlder && head !== fetched) return false;
   return head !== fetched || branch !== ref;
 }
 
@@ -61,6 +63,15 @@ export async function waitForIdle({ readStatus, sleep, now = Date.now, maxWaitMs
   }
 }
 
+function isAncestor(git, older, newer) {
+  try {
+    git('merge-base', '--is-ancestor', older, newer);
+    return true;
+  } catch {
+    return false; // kod 1 = nie jest przodkiem; płytki klon bez historii = jak dotąd
+  }
+}
+
 function makeGit(repoDir) {
   return (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf-8' }).trim();
 }
@@ -80,8 +91,8 @@ async function main() {
   const head = git('rev-parse', 'HEAD');
   const fetched = git('rev-parse', 'FETCH_HEAD');
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
-  if (!needsUpdate({ head, fetched, branch, ref })) {
-    log(`aktualne (${ref} @ ${head.slice(0, 7)}) — bez restartu`);
+  if (!needsUpdate({ head, fetched, branch, ref, isOlder: isAncestor(git, fetched, head) })) {
+    log(`aktualne albo nowsze niż ${ref} (${head.slice(0, 7)}) — bez restartu`);
     return;
   }
 

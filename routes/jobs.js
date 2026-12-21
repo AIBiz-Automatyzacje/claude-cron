@@ -3,8 +3,22 @@
 const { randomUUID } = require('node:crypto');
 const db = require('../lib/db');
 const scheduler = require('../lib/scheduler');
+const { createTermCron } = require('../lib/cron-terms');
 const { validateJobOptions } = require('../lib/job-options');
 const { NOT_HANDLED, json, error, parseBody } = require('./http');
+
+// Zły cron zapisany po cichu to rutyna, która wygląda na włączoną i nigdy nie rusza.
+// Zwraca komunikat błędu albo null. Pusty harmonogram = rutyna na żądanie.
+function validateCron(expr) {
+  if (expr === undefined || expr === null || expr === '') return null;
+  try {
+    if (typeof expr !== 'string') throw new Error('oczekiwano tekstu');
+    createTermCron(expr);
+    return null;
+  } catch (err) {
+    return `cron_expr: nieprawidłowy harmonogram „${expr}” (${err.message})`;
+  }
+}
 
 async function handle(req, res, { method, path: urlPath, segments, params }, ctx) {
   // GET /api/jobs
@@ -32,6 +46,8 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
     }
     const options = validateJobOptions(body);
     if (!options.ok) return error(res, options.error);
+    const cronError = validateCron(body.cron_expr);
+    if (cronError) return error(res, cronError);
     const job = db.createJob({ ...body, ...options.fields });
     scheduler.scheduleJob(job);
     // next_run jak w GET/PUT — bez tego klient musiałby dopytać drugim zapytaniem.
@@ -88,6 +104,8 @@ async function handle(req, res, { method, path: urlPath, segments, params }, ctx
       const body = await parseBody(req);
       const options = validateJobOptions(body);
       if (!options.ok) return error(res, options.error);
+      const cronError = validateCron(body.cron_expr);
+      if (cronError) return error(res, cronError);
       const job = db.updateJob(id, { ...body, ...options.fields });
       if (!job) return error(res, 'Job not found', 404);
       scheduler.scheduleJob(job);
