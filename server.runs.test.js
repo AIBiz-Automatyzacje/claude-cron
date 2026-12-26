@@ -350,7 +350,7 @@ test('CSRF: cross-origin PUT limitu i POST killa odrzucone (403), same-origin pr
   t.after(() => api('/api/settings/concurrency', { method: 'PUT', body: { max_concurrent: 3 } }));
 
   // Arrange — guard XFF NIE łapie żądania z przeglądarki: fetch z evil.com do localhost
-  // idzie bez X-Forwarded-For, a ACAO:* pozwala tej stronie odczytać odpowiedź.
+  // idzie bez X-Forwarded-For, a zwykły POST dochodzi bez preflightu.
   const evil = { Origin: 'http://evil.com' };
 
   // Act/Assert — zapis limitu z obcej strony odrzucony i BEZ skutku

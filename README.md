@@ -187,7 +187,7 @@ To wszystko. Ta jedna komenda:
 
 1. Pobiera repo do `~/claude-cron` (bez `git` — przez tarball, więc nie odpala instalacji Xcode CLT),
 2. Stawia przenośny Node w `.node/` (weryfikując sumę `SHASUMS256` z nodejs.org),
-3. Przekazuje sterowanie do `setup.mjs`, który **pyta o 6 rzeczy** (odpowiadasz w terminalu):
+3. Przekazuje sterowanie do `setup.mjs`, który **pyta o 5 rzeczy** (odpowiadasz w terminalu):
 
 | Pytanie | Co wpisać |
 |---------|-----------|
@@ -196,7 +196,8 @@ To wszystko. Ta jedna komenda:
 | **3. Powiadomienia** | `T`, jeśli chcesz dostawać powiadomienia po zakończeniu zadań (albo `n` — skonfigurujesz później w dashboardzie) |
 | **4. Kanał** | `1` = Discord (podasz URL webhooka) lub `2` = Telegram (podasz token bota z [@BotFather](#telegram--bot-krok-po-kroku); chat ID setup **wykryje sam** — napisz cokolwiek do swojego bota, gdy poprosi, i wciśnij Enter; na koniec dostaniesz wiadomość testową „✅ Puls połączony z Telegramem"). Drugi kanał możesz dodać później w dashboardzie |
 | **5. Autostart** | `Y` — serwer startuje automatycznie z każdą sesją Claude Code |
-| **6. Podstawowe taski** | `T` — dodaje [gotowy zestaw jobów startowych](#-podstawowe-taski-onboarding) (memory update, reflect, skill scout) |
+
+[Gotowy zestaw jobów startowych](#-podstawowe-taski-onboarding) dodaje się sam, bez pytania.
 
 #### Gotowe 🎉
 
@@ -257,7 +258,7 @@ To wszystko. Ta jedna komenda:
 
 1. Pobiera repo do `$HOME\claude-cron` (bez `git` — przez zip + `Expand-Archive`),
 2. Stawia przenośny Node w `.node\` (weryfikując sumę `SHASUMS256` z nodejs.org),
-3. Przekazuje sterowanie do `setup.mjs`, który **pyta o 6 rzeczy** (odpowiadasz w terminalu):
+3. Przekazuje sterowanie do `setup.mjs`, który **pyta o 5 rzeczy** (odpowiadasz w terminalu):
 
 | Pytanie | Co wpisać |
 |---------|-----------|
@@ -266,7 +267,8 @@ To wszystko. Ta jedna komenda:
 | **3. Powiadomienia** | `T`, jeśli chcesz dostawać powiadomienia po zakończeniu zadań (albo `n` — skonfigurujesz później w dashboardzie) |
 | **4. Kanał** | `1` = Discord (podasz URL webhooka) lub `2` = Telegram (podasz token bota z [@BotFather](#telegram--bot-krok-po-kroku); chat ID setup **wykryje sam** — napisz cokolwiek do swojego bota, gdy poprosi, i wciśnij Enter; na koniec dostaniesz wiadomość testową „✅ Puls połączony z Telegramem"). Drugi kanał możesz dodać później w dashboardzie |
 | **5. Autostart** | `Y` — serwer startuje automatycznie z Claude Code |
-| **6. Podstawowe taski** | `T` — dodaje [gotowy zestaw jobów startowych](#-podstawowe-taski-onboarding) (memory update, reflect, skill scout) |
+
+[Gotowy zestaw jobów startowych](#-podstawowe-taski-onboarding) dodaje się sam, bez pytania.
 
 #### Gotowe 🎉
 
@@ -346,7 +348,7 @@ Potem w każdym jobie zaznacz checkbox **Telegram** — i wyniki lecą na Twój 
 
 ## 🧰 Podstawowe taski (onboarding)
 
-Na końcu setupu lokalnego Puls proponuje (jedno pytanie `[T/n]`) gotowy zestaw czterech jobów startowych z `templates/starter-jobs.json`:
+Puls sam dodaje, bez pytania, gotowy zestaw czterech jobów startowych z `templates/starter-jobs.json`:
 
 | Job | Harmonogram | Skill |
 |-----|-------------|-------|
@@ -357,7 +359,7 @@ Na końcu setupu lokalnego Puls proponuje (jedno pytanie `[T/n]`) gotowy zestaw 
 
 Zasady:
 
-- **Idempotencja po nazwie** — job o tej samej nazwie już istnieje? Zostanie pominięty (re-run setupu niczego nie zdubluje). Jeśli świadomie usunąłeś taska, ponowny setup z odpowiedzią `T` przywróci go
+- **Idempotencja po nazwie** — job o tej samej nazwie już istnieje? Zostanie pominięty (re-run setupu niczego nie zdubluje). Taska, którego usuniesz, aktualizacja nie przywraca
 - **Brak skilla = pominięcie z powodem** — jeśli nie masz danego skilla (np. `skill-scout`), setup pominie ten szablon i powie dlaczego
 - Joby startują z **wyłączonymi powiadomieniami** — włączysz je per job w dashboardzie
 - Seed działa **tylko lokalnie** — na VPS taski trafiają tak, jak wszystkie inne (tworzysz je przez dashboard w widoku VPS)
@@ -414,6 +416,15 @@ Webhoki działają tylko jeśli podczas instalacji VPS-a włączyłeś **Tailsca
 ```bash
 sudo tailscale funnel --bg 7777
 ```
+
+---
+
+## 🔒 Bezpieczeństwo
+
+- **Zadania działają bez pytania o zgodę.** Puls odpala Claude'a z `--dangerously-skip-permissions`, bo w tle nikt nie potwierdzi kroku. Zadanie może więc zrobić na komputerze wszystko, co Ty. Uważaj zwłaszcza na zadania z webhookiem: treść przysłana z zewnątrz trafia do promptu, więc link webhooka traktuj jak hasło.
+- **Panel na Macu i Windowsie widać tylko z tego komputera.** Panel nie ma hasła, dlatego inne urządzenia w sieci (też telefon w tym samym Wi-Fi) go nie otworzą. Na VPS-ie panel jest dostępny przez Tailscale, a port z internetu zamyka firewall.
+- **Dostęp z innych Twoich urządzeń** włączysz zmienną `CLAUDE_CRON_HOST`: wpisz adres Tailscale tego komputera i zrestartuj Pulsa. Mac: `echo 'export CLAUDE_CRON_HOST=100.86.100.113' >> ~/.zshrc`, Windows: `setx CLAUDE_CRON_HOST 100.86.100.113`, potem nowy terminal. Wartość `0.0.0.0` otwiera panel dla całej sieci, więc nie używaj jej w biurze ani w publicznym Wi-Fi.
+- **Własna domena przed panelem** wymaga wpisania jej do `CLAUDE_CRON_ALLOWED_HOSTS` (kilka po przecinku). Bez tego panel odpowie `Unknown Host header`.
 
 ---
 
