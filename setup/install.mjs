@@ -301,3 +301,20 @@ export async function askInboxInvite(rl, workspace, deps = {}) {
     + '(script-joby dziedziczą env daemona — bez restartu INBOX_* nie wejdą).',
   );
 }
+
+// === I/O shell: Linux bez instalatora VPS słucha tylko na tej maszynie ===
+// Firewall zamykający port ustawia wyłącznie scripts/install-vps.sh. Po zwykłym install.sh
+// panel bez hasła byłby widoczny z sieci. Serwer z install-vps.sh poznajemy po usłudze
+// systemd i nie ruszamy: jego właściciel ogląda panel przez Tailscale.
+const VPS_SERVICE_FILE = '/etc/systemd/system/claude-cron.service';
+
+export function limitListenToThisMachine({
+  platform = process.platform,
+  isVpsInstall = fs.existsSync(VPS_SERVICE_FILE),
+  db = require('../lib/db'),
+} = {}) {
+  if (platform !== 'linux' || isVpsInstall) return false;
+  db.setState(require('../lib/listen').LISTEN_HOST_STATE_KEY, 'localhost');
+  db.close();
+  return true;
+}

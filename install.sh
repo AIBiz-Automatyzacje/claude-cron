@@ -53,9 +53,14 @@ INSTALL_DIR="${INSTALL_DIR:-$INSTALL_DIR_DEFAULT}"
 # .node/ = przenośny Node (oszczędza ponowne pobieranie).
 PRESERVE_DIRS=("data" ".node")
 
-# Tryb NIEINTERAKTYWNY — aktualizacja z panelu/Launchera instalacji bez gita (lib/updater.js).
+# Tryb NIEINTERAKTYWNY: aktualizacja z panelu/Launchera instalacji bez gita (lib/updater.js).
 # Podmiana KODU, nie konfiguracja: setup.mjs pomijany, po podmianie zapis wersji i restart.
 NONINTERACTIVE="${CLAUDE_CRON_NONINTERACTIVE:-0}"
+# PID serwera, który zlecił aktualizację. Uruchomiony systemowym Nodem nie ma ścieżki
+# instalacji w linii poleceń, więc find_puls_pids by go nie znalazł.
+UPDATE_PID="${CLAUDE_CRON_UPDATE_PID:-}"
+# Ustawia ensure_portable_node.
+NODE_BIN=""
 
 # Colors
 RED='\033[0;31m'
@@ -69,7 +74,8 @@ NC='\033[0m'
 info()  { echo -e "${CYAN}[info]${NC} $1"; }
 ok()    { echo -e "${GREEN}[ok]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[warn]${NC} $1"; }
-fail()  { echo -e "${RED}[error]${NC} $1"; exit 1; }
+# Na stderr: w `$(...)` stdout trafia do zmiennej i komunikat by zniknął.
+fail()  { echo -e "${RED}[error]${NC} $1" >&2; exit 1; }
 
 # ============ DOWNLOAD TOOL ============
 
@@ -254,7 +260,7 @@ find_puls_pids() {
 # porcie i nie startuje nowego serwera — user po aktualizacji zostaje na starej wersji.
 # (Parytet ze Stop-PulsProcesses z install.ps1, gdzie powód jest inny: blokady plików.)
 stop_puls_processes() {
-  local dir="${1%/}" snapshot pids pid killed=0
+  local dir="${1%/}" snapshot pids pid stopped=""
   [ -n "$dir" ] || return 0
   command -v ps >/dev/null 2>&1 || return 0
 
@@ -262,16 +268,33 @@ stop_puls_processes() {
   # szukaną ścieżkę) trafiłby na własną listę.
   snapshot="$(ps -axo pid=,command= 2>/dev/null || true)"
   pids="$(find_puls_pids "$dir" "$snapshot")"
+  case "$UPDATE_PID" in
+    ""|*[!0-9]*) ;;
+    *) pids="$(printf '%s\n%s\n' "$pids" "$UPDATE_PID" | sort -u)" ;;
+  esac
 
   for pid in $pids; do
     if [ "$pid" != "$$" ]; then
       info "Zatrzymuję daemona Pulsa (PID $pid) — biegnie ze starego kodu w $dir."
       kill "$pid" 2>/dev/null || true
-      killed=1
+      stopped="$stopped $pid"
     fi
   done
-  [ "$killed" = 1 ] && sleep 1
+  for pid in $stopped; do
+    wait_for_exit "$pid" || { kill -9 "$pid" 2>/dev/null || true; wait_for_exit "$pid" || true; }
+  done
   return 0
+}
+
+# Stary serwer musi naprawdę zniknąć przed podmianą: inaczej pisze do przenoszonej bazy,
+# a nowy pada na zajętym porcie. Do 10 s, bo zamykanie bazy bywa wolne.
+wait_for_exit() {
+  local pid="$1" tries=0
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$tries" -lt 50 ] || return 1
+    tries=$((tries + 1))
+    sleep 0.2
+  done
 }
 
 # Czy da się CZYTAĆ z terminala. Test `-r /dev/tty` kłamie: na macOS węzeł urządzenia
@@ -426,6 +449,20 @@ install_fresh_repo() {
   ok "Repo gotowe w $INSTALL_DIR"
 }
 
+# Aktualizacja: Node i zależności powstają w świeżym katalogu, ZANIM zatrzymamy serwer.
+# Brak sieci albo pad npm kończy się wtedy działającą starą wersją, a nie maszyną bez Pulsa.
+#   prepare_fresh_repo <swieze-repo>
+prepare_fresh_repo() {
+  if [ -d "$INSTALL_DIR/.node" ]; then
+    cp -R "$INSTALL_DIR/.node" "$1/.node"
+  fi
+  REPO_DIR="$1"
+  ensure_portable_node
+  ensure_dependencies
+  # .node/ jest już w świeżym katalogu (może nowszy), ze starego przechodzą tylko dane.
+  PRESERVE_DIRS=("data")
+}
+
 # Pełny przebieg bootstrap → ustawia REPO_DIR na INSTALL_DIR.
 run_bootstrap() {
   echo ""
@@ -449,9 +486,15 @@ run_bootstrap() {
 
   local fresh_dir
   fresh_dir="$(extract_repo_from_tarball "$tmp_dir")"
+  if [ "$NONINTERACTIVE" = "1" ]; then
+    prepare_fresh_repo "$fresh_dir"
+  fi
   install_fresh_repo "$fresh_dir" "$tmp_dir"
 
   REPO_DIR="$INSTALL_DIR"
+  if [ -n "$NODE_BIN" ]; then
+    NODE_BIN="$REPO_DIR/.node/${NODE_BIN##*/.node/}"
+  fi
 }
 
 # ============ PORTABLE NODE (w REPO_DIR/.node) ============
@@ -584,6 +627,10 @@ update_finish() {
       && ok "Wersja instalacji: $INSTALL_REVISION" \
       || warn "Nie zapisałem wersji instalacji (serwer startuje mimo to)."
   fi
+  # Wejścia instalatora opisują TĘ aktualizację. Odziedziczone przez serwer przyklejałyby
+  # następną do tego samego archiwum i tej samej rewizji.
+  unset CLAUDE_CRON_TARBALL_URL CLAUDE_CRON_TARBALL_TOPDIR CLAUDE_CRON_INSTALL_REVISION \
+    CLAUDE_CRON_INSTALL_SOURCE CLAUDE_CRON_NONINTERACTIVE CLAUDE_CRON_UPDATE_PID INSTALL_DIR
   local plist="$HOME/Library/LaunchAgents/com.claude-cron.scheduler.plist"
   if [ "$(detect_platform)" = "darwin" ] && [ -f "$plist" ]; then
     launchctl kickstart -k "gui/$(id -u)/com.claude-cron.scheduler" \
@@ -618,8 +665,11 @@ main() {
     run_bootstrap
   fi
 
-  ensure_portable_node
-  ensure_dependencies
+  # Przy aktualizacji Node i zależności przyjechały ze świeżym katalogiem (prepare_fresh_repo).
+  if [ -z "$NODE_BIN" ]; then
+    ensure_portable_node
+    ensure_dependencies
+  fi
   if [ "$NONINTERACTIVE" = "1" ]; then
     update_finish
     return 0

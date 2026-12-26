@@ -31,7 +31,7 @@ export { parseInviteCode, upsertDotenvLine } from './scripts/inbox/invite.mjs';
 export { resolveNodeBinPath, detectPortableNodeBin, upsertEnvLine, buildGetUserEnvCommand, readEnvLineValue, buildSetUserEnvCommand } from './setup/env.mjs';
 export { buildFolderPickerCommand, parseFolderPickerResult, buildOpenBrowserCommand } from './setup/gui.mjs';
 export { mergeHookIntoSettings, removeHookFromSettings, mergeEnvIntoSettings, buildHookSource, buildStaleHookPortWarning, stripBom } from './setup/hook.mjs';
-export { copySkillDir, isClaudeInstalled, matchJobIdsByName, registerPulsHomeEnv, writePulsHomePointer, defaultPulsHomePointer, resolveInstallVersionInput, askInboxInvite } from './setup/install.mjs';
+export { copySkillDir, isClaudeInstalled, matchJobIdsByName, registerPulsHomeEnv, writePulsHomePointer, defaultPulsHomePointer, resolveInstallVersionInput, askInboxInvite, limitListenToThisMachine } from './setup/install.mjs';
 export { buildNotificationSettingsPayload, extractChatIdFromUpdates, parseNotifyChannelChoice } from './setup/notify.mjs';
 export { DEFAULT_DASHBOARD_PORT, PORT_STATE, PORT_RESOLVE_ATTEMPTS, STATUS_PAYLOAD_MAX_BYTES, buildDashboardUrl, parsePortAnswer, isPulsStatusPayload, isSameInstallation, classifyPortState, buildOtherPulsMessage, buildPortBusyMessage, buildPortReuseMessage, resolveDashboardPort, probeDashboardPort, pickInitialPort } from './setup/port.mjs';
 export { NODE_VERSION } from './setup/shared.mjs';
@@ -40,7 +40,7 @@ export { buildVpsUrl, resolveSavedVpsUrl, buildVpsHostPrompt, resolveVpsChoice }
 import { detectPortableNodeBin, persistEnvVar, resolveShellRc } from './setup/env.mjs';
 import { pickFolderGui, sanitizeDroppedPath } from './setup/gui.mjs';
 import { registerHook, warnIfHookPortStale, writeHook } from './setup/hook.mjs';
-import { askInboxInvite, buildClaudeHandoffMessage, defaultClaudeProbe, installPulsSkill, isClaudeInstalled, persistInstallVersion, persistPulsHome, runSmokeTest, seedStarterJobsWithReport, syncSeededSchedulesOnRunningServer } from './setup/install.mjs';
+import { askInboxInvite, buildClaudeHandoffMessage, defaultClaudeProbe, installPulsSkill, isClaudeInstalled, limitListenToThisMachine, persistInstallVersion, persistPulsHome, runSmokeTest, seedStarterJobsWithReport, syncSeededSchedulesOnRunningServer } from './setup/install.mjs';
 import { askNotificationSettings, buildNotificationSettingsPayload, persistNotifySettings, pushNotifySettingsToVps } from './setup/notify.mjs';
 import { installSystemAutostart, isAutostartSupported } from './setup/autostart.mjs';
 import { SETUP_USAGE, autoPortAnswer, parseSetupArgs, resolveWorkspaceNonInteractive, validateClaudeBin } from './setup/args.mjs';
@@ -251,6 +251,10 @@ async function main(argv = process.argv.slice(2)) {
   console.log('\n[info] Smoke-test bazy danych...');
   await runSmokeTest();
   console.log('[ok] Smoke-test DB przeszedł — typy zgodne.');
+
+  if (limitListenToThisMachine()) {
+    console.log('[ok] Panel widoczny tylko z tej maszyny. Dostęp z innych urządzeń: zmienna CLAUDE_CRON_HOST (README, „Bezpieczeństwo”).');
+  }
 
   // Zapis powiadomień do state dopiero teraz — baza zweryfikowana smoke-testem.
   if (notifyPayload) {

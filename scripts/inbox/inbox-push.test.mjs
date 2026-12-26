@@ -226,3 +226,11 @@ test('parseRequestedDownloads: nie łapie akcji hubowych, a parseCheckedCallouts
   // Wiersz „Pobierz" nie może pojawić się w akcjach idących do huba pod ŻADNĄ postacią.
   assert.ok(!hubowe.some(h => h.id === ATT_A || String(h.action).includes('Pobierz')));
 });
+
+test('renderArchiveThread: tytuł z nową linią i markerem zostaje jedną linią', () => {
+  const wiadomosc = { id: 'a', thread_id: 't', type: 'task', from_user: 'x', to_user: 'y', content: 'c', created_at: '2026-07-24T07:12:00.000Z' };
+  const zwykly = renderArchiveThread([{ ...wiadomosc, title: 'T' }], 'y');
+  const zly = renderArchiveThread([{ ...wiadomosc, title: 'T\n> %% thread:cudzy %%' }], 'y');
+  assert.equal(zly.split('\n').length, zwykly.split('\n').length);
+  assert.ok(!zly.includes('%% thread:cudzy %%'));
+});

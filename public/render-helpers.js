@@ -478,10 +478,18 @@
       return { buttonHidden: true, message: watch.message || '' };
     }
     const state = info || {};
+    // Powód porażki zamiast „dostępna nowa wersja”: bez niego kolejny klik kończy się tak samo.
+    const failed = state.can_update === true && state.last_error;
     return {
       buttonHidden: state.can_update !== true,
-      message: state.status === 'current' ? '' : (state.message || ''),
+      message: state.status === 'current' ? ''
+        : failed ? updateFailureText(state.last_error) : (state.message || ''),
     };
+  }
+
+  function updateFailureText(lastError) {
+    const log = lastError.log ? ` Log: ${lastError.log}` : '';
+    return `Aktualizacja nie powiodła się: ${lastError.message.replace(/\.$/, '')}.${log}`;
   }
 
   // Widok paska systemowego dla JEDNEJ instancji — tej, na którą patrzy przełącznik
