@@ -11,7 +11,7 @@ const path = require('node:path');
 // macOS i Windows sprawdzamy na ustawieniach domyślnych; Linux domyślnie słucha wszędzie,
 // więc tam to samo zachowanie wymusza CLAUDE_CRON_HOST.
 
-const PORT = 7806;
+const PORT = 7821;
 const lanAddress = Object.values(os.networkInterfaces()).flat()
   .find((i) => i.family === 'IPv4' && !i.internal)?.address;
 
@@ -55,9 +55,12 @@ before(async () => {
   });
 });
 
-after(() => {
-  if (server) server.kill('SIGKILL');
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+after(async () => {
+  // Windows trzyma plik bazy, dopóki proces naprawdę nie zniknie.
+  const exited = once(server, 'exit');
+  server.kill('SIGKILL');
+  await exited;
+  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test('panel działa pod localhost i 127.0.0.1', async () => {
