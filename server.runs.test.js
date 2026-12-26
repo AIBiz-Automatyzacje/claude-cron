@@ -144,9 +144,15 @@ before(async () => {
   jobB = await createSleeperJob('sleeper-b');
 });
 
-after(() => {
-  if (server) server.kill('SIGKILL');
-  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+after(async () => {
+  // Windows: plik bazy jest zablokowany, dopóki proces serwera naprawdę nie umrze —
+  // sam kill() nie czeka, a rmSync dostaje EBUSY. Czekamy na 'exit' i ponawiamy rm.
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exited = new Promise((resolve) => server.once('exit', resolve));
+    server.kill('SIGKILL');
+    await exited;
+  }
+  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 // Szew server.js ↔ lib/version: testy jednostkowe obu stron przechodzą, gdy pole `version`
