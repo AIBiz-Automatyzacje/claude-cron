@@ -41,6 +41,7 @@ before(async () => {
     env: {
       ...process.env,
       CLAUDE_CRON_PORT: String(PORT),
+      CLAUDE_CRON_HOST: '0.0.0.0', // macOS i Windows domyślnie słuchają tylko na loopbacku
       CLAUDE_CRON_DB_PATH: path.join(tmpDir, 'claude-cron.db'),
       CLAUDE_CRON_INBOX_DB_PATH: path.join(tmpDir, 'inbox.db'),
       CLAUDE_CRON_WORKSPACE: tmpDir,
