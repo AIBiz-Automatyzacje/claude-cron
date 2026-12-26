@@ -634,6 +634,27 @@ test_update_failure_keeps_old_install() {
   fi
 }
 
+test_update_moves_data_and_keeps_previous_code() {
+  local old="$SANDBOX/upd-ok" fresh="$SANDBOX/upd-ok-fresh"
+  mkdir -p "$old/data" "$old/.node" "$fresh"
+  echo "baza" > "$old/data/claude-cron.db"; echo "stary" > "$old/server.js"; echo "stary" > "$old/.node/wersja"
+  ( INSTALL_DIR="$old"; NONINTERACTIVE=1
+    extract_repo_from_tarball() { echo "$fresh"; }
+    resolve_tarball_source() { :; }
+    ask_install_dir() { :; }
+    ensure_portable_node() { NODE_BIN="$REPO_DIR/.node/bin/node"; echo "nowy" > "$REPO_DIR/.node/wersja"; }
+    ensure_dependencies() { echo "nowy" > "$REPO_DIR/server.js"; }
+    run_bootstrap >/dev/null 2>&1
+    echo "$NODE_BIN" > "$SANDBOX/upd-ok-node" ) || true
+  if [ "$(cat "$old/data/claude-cron.db")" = "baza" ] && [ "$(cat "$old/server.js")" = "nowy" ] \
+    && [ "$(cat "$old/.node/wersja")" = "nowy" ] && [ "$(cat "$SANDBOX/upd-ok-node")" = "$old/.node/bin/node" ] \
+    && [ "$(cat "$old.previous/server.js")" = "stary" ] && [ ! -e "$old.previous/.node" ] && [ ! -e "$old.previous/data" ]; then
+    pass "aktualizacja: dane przechodzą, Node jest nowy, poprzedni kod zostaje obok"
+  else
+    problem "aktualizacja: zły stan katalogów po podmianie"
+  fi
+}
+
 test_update_stops_requesting_pid() {
   local pid
   sleep 60 & pid=$!
@@ -686,6 +707,7 @@ test_resolve_tarball_source_with_sha
 test_resolve_tarball_source_fallback_on_api_failure
 test_resolve_tarball_source_respects_explicit_url
 test_update_failure_keeps_old_install
+test_update_moves_data_and_keeps_previous_code
 test_update_stops_requesting_pid
 test_fail_visible_in_command_substitution
 

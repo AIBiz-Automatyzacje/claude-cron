@@ -436,6 +436,8 @@ install_fresh_repo() {
       # serwer, gdy nowa wersja nie wstanie (lib/rollback.js, zagrożenie #9). Jedna kopia.
       rm -rf "${INSTALL_DIR}.previous"
       mv "$INSTALL_DIR" "${INSTALL_DIR}.previous"
+      # Node ma już świeży katalog; drugi egzemplarz to zbędne 150 MB i przeszkoda dla powrotu.
+      rm -rf "${INSTALL_DIR}.previous/.node"
     else
       # Stara instalacja idzie do kosza w tmp (sprzątane przez trap EXIT).
       local trash="$tmp_dir/old-install"
