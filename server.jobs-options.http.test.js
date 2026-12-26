@@ -62,6 +62,16 @@ after(async () => {
   if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
+async function triggerAndWait(jobId) {
+  const run = await call('POST', `/api/jobs/${jobId}/trigger`);
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    const { body } = await call('GET', `/api/runs/${run.body.id}`);
+    if (body.status !== 'queued' && body.status !== 'running') return body;
+  }
+  return null;
+}
+
 test('model z rutyny trafia do CLI (init atrapy podaje model z --model)', { skip: SPAWN_REASON }, async () => {
   // Arrange
   const created = await call('POST', '/api/jobs', { name: 'model', arguments: '[atrapa:sleep=0] zrób', model: 'haiku', notify_mode: 'failure' });
@@ -69,13 +79,7 @@ test('model z rutyny trafia do CLI (init atrapy podaje model z --model)', { skip
   assert.deepEqual([created.body.model, created.body.notify_mode], ['haiku', 'failure']);
 
   // Act
-  const run = await call('POST', `/api/jobs/${created.body.id}/trigger`);
-  let finished = null;
-  for (let i = 0; i < 50 && !finished; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    const r = await call('GET', `/api/runs/${run.body.id}`);
-    if (r.body.status !== 'queued' && r.body.status !== 'running') finished = r.body;
-  }
+  const finished = await triggerAndWait(created.body.id);
 
   // Assert
   assert.ok(finished, 'przebieg nie skończył się w 10 s');
@@ -105,4 +109,24 @@ test('/api/status zgłasza jobs.model i jobs.notify-mode', async () => {
   const status = await call('GET', '/api/status');
   assert.ok(status.body.capabilities.includes('jobs.model'));
   assert.ok(status.body.capabilities.includes('jobs.notify-mode'));
+});
+
+test('allowed_tools: pusta rutyna bez zgód, ograniczona w dontAsk, odmowa w notatce', { skip: SPAWN_REASON }, async () => {
+  const free = await call('POST', '/api/jobs', { name: 'wolna', arguments: '[atrapa:sleep=0] zrób' });
+  assert.equal(free.body.allowed_tools, '');
+  assert.match((await triggerAndWait(free.body.id)).stdout, /"permissionMode":"bypassPermissions"/);
+
+  const limited = await call('POST', '/api/jobs', { name: 'ograniczona', arguments: '[atrapa:sleep=0] [atrapa:denied=Bash] zrób', allowed_tools: 'Read,Bash(git *)' });
+  assert.equal(limited.body.allowed_tools, 'Read, Bash(git *)');
+  const run = await triggerAndWait(limited.body.id);
+  assert.match(run.stdout, /"tools":\["Read","Bash"\],"permissionMode":"dontAsk"/);
+  assert.match(run.result_note, /^Zablokowane narzędzia: Bash\. /);
+});
+
+test('allowed_tools: zły zapis → 400 i ograniczenie zostaje; PUT bez pola go nie zdejmuje', async () => {
+  const job = (await call('POST', '/api/jobs', { name: 'z', arguments: 'y', allowed_tools: 'Read' })).body;
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { allowed_tools: ' , ' })).status, 400);
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { name: 'z2' })).body.allowed_tools, 'Read');
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { allowed_tools: '' })).body.allowed_tools, '');
+  assert.ok((await call('GET', '/api/status')).body.capabilities.includes('jobs.allowed-tools'));
 });

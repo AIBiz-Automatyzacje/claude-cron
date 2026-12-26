@@ -421,7 +421,7 @@ sudo tailscale funnel --bg 7777
 
 ## 🔒 Bezpieczeństwo
 
-- **Zadania działają bez pytania o zgodę.** Puls odpala Claude'a z `--dangerously-skip-permissions`, bo w tle nikt nie potwierdzi kroku. Zadanie może więc zrobić na komputerze wszystko, co Ty. Uważaj zwłaszcza na zadania z webhookiem: treść przysłana z zewnątrz trafia do promptu, więc link webhooka traktuj jak hasło.
+- **Zadania działają bez pytania o zgodę.** Puls odpala Claude'a z `--dangerously-skip-permissions`, bo w tle nikt nie potwierdzi kroku. Zadanie może więc zrobić na komputerze wszystko, co Ty. Uważaj zwłaszcza na zadania z webhookiem: treść przysłana z zewnątrz trafia do promptu, więc link webhooka traktuj jak hasło. Rutynę możesz ograniczyć do wybranych narzędzi (pole `allowed_tools`, np. `Read, Edit`): poproś Claude'a ze skillem `puls`, żeby je ustawił.
 - **Panel na Macu i Windowsie widać tylko z tego komputera.** Panel nie ma hasła, dlatego inne urządzenia w sieci (też telefon w tym samym Wi-Fi) go nie otworzą. Na VPS-ie panel jest dostępny przez Tailscale, a port z internetu zamyka firewall.
 - **Dostęp z innych Twoich urządzeń** włączysz zmienną `CLAUDE_CRON_HOST`: wpisz adres Tailscale tego komputera i zrestartuj Pulsa. Mac: `echo 'export CLAUDE_CRON_HOST=100.86.100.113' >> ~/.zshrc`, Windows: `setx CLAUDE_CRON_HOST 100.86.100.113`, potem nowy terminal. Wartość `0.0.0.0` otwiera panel dla całej sieci, więc nie używaj jej w biurze ani w publicznym Wi-Fi.
 - **Własna domena przed panelem** wymaga wpisania jej do `CLAUDE_CRON_ALLOWED_HOSTS` (kilka po przecinku). Bez tego panel odpowie `Unknown Host header`.
