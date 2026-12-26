@@ -58,6 +58,7 @@ try {
 }
 const INSTANCE_FILE = instanceFile.instanceFilePath(require('./lib/config').DB_PATH);
 const { isAllowedHost } = require('./lib/host-guard');
+const { listen } = require('./lib/listen');
 const { NOT_HANDLED, json, error, parseBody, BodyTooLargeError, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
@@ -667,8 +668,8 @@ const server = http.createServer(async (req, res) => {
 
     // DNS rebinding (opis w lib/host-guard.js): Origin i Host obcej strony są wtedy zgodne,
     // więc guard cross-origin jej nie zatrzyma.
-    if (!isAllowedHost({ host: req.headers.host, remoteAddress: req.socket.remoteAddress })) {
-      return error(res, 'Unknown Host header', 403);
+    if (!isAllowedHost({ host: req.headers.host })) {
+      return error(res, 'Unknown Host header (own domain: set CLAUDE_CRON_ALLOWED_HOSTS)', 403);
     }
 
     if (req.url.startsWith('/api/')) {
@@ -788,7 +789,7 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(PORT, () => {
+listen(server, { port: PORT, onListening: () => {
   boot();
   // Wersja, która przepracowała 5 minut, jest potwierdzona — od teraz to ona jest celem
   // ewentualnego powrotu (zagrożenie #9).
@@ -807,7 +808,7 @@ server.listen(PORT, () => {
   }
   console.log(`\n🫀  Puls running at http://localhost:${PORT}`);
   console.log(`   Press Ctrl+C to stop\n`);
-});
+} });
 
 // Zamykanie: przerwane przebiegi zostają w bazie jako 'running', a następny start decyduje,
 // które ponowić (#17). Proces nie czeka na połączenia keep-alive panelu — launchd i systemd
