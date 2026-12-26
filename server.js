@@ -13,6 +13,8 @@ const executor = require('./lib/executor');
 const skills = require('./lib/skills');
 const platform = require('./lib/platform');
 const keepAwake = require('./lib/keep-awake');
+const { listen } = require('./lib/listen');
+const { isAllowedHost } = require('./lib/host-guard');
 const inboxSeed = require('./lib/inbox-seed');
 const inboxDb = require('./lib/inbox-db');
 const { isInboxHub } = require('./lib/inbox-hub');
@@ -87,8 +89,8 @@ function maskMemberToken(token) {
 
 // CSRF guard dla endpointów zwracających/obsługujących SEKRETY (token, invite_code).
 // Guard XFF NIE chroni przed CSRF: strona z evil.com robi fetch do http://localhost:7777
-// BEZ nagłówka X-Forwarded-For (przechodzi guard), a globalne ACAO:* pozwoliłoby jej
-// ODCZYTAĆ pełny token z odpowiedzi 201 — trwałe mintowanie dostępu do skrzynki.
+// BEZ nagłówka X-Forwarded-For (przechodzi guard). Odpowiedzi nie odczyta (brak CORS), ale
+// zwykły POST dochodzi bez preflightu, więc sam zapis trzeba odrzucić tutaj.
 // Legalny dashboard jest same-origin (Origin pusty albo == Host); atak z obcej domeny ma
 // Origin tej domeny. Zwraca true, gdy żądanie jest cross-origin (Origin ≠ Host).
 function isCrossOriginRequest(req) {
@@ -290,8 +292,8 @@ async function handleApi(req, res) {
 
   // CSRF: KAŻDA metoda mutująca w /api/* odrzucana, gdy żądanie jest cross-origin.
   // Guard XFF (Tailscale-only) tego nie łapie — fetch z evil.com do http://localhost:7777
-  // idzie BEZ X-Forwarded-For, a globalne ACAO:* pozwala tej stronie odczytać odpowiedź
-  // (learned pattern docs/solutions/auth-issues/2026-07-24). Skutki są realne dla całego
+  // idzie BEZ X-Forwarded-For, a zwykły POST dochodzi bez preflightu, choć strona nie odczyta
+  // odpowiedzi (learned pattern docs/solutions/auth-issues/2026-07-24). Skutki są realne dla całego
   // API, nie tylko dla endpointów z sekretem: POST /api/jobs = job `claude` z dowolnym
   // promptem i --dangerously-skip-permissions (RCE), PUT /api/settings/concurrency =
   // podmiana limitu maszyny, POST /api/runs/:id/kill = ubicie cudzego runu.
@@ -1065,7 +1067,7 @@ function streamFileToResponse(res, decision) {
   res.writeHead(200, {
     'Content-Type': safeDownloadMime(decision.attachment.mime),
     'Content-Length': size,
-    // Endpoint jest PUBLICZNY (przez Funnel) i odpowiada z globalnym ACAO:*, a mime pochodzi
+    // Endpoint jest PUBLICZNY (przez Funnel), a mime pochodzi
     // od nadawcy — bez nosniff przeglądarka zgadywałaby typ z treści i wykonała podstawiony
     // HTML/skrypt na ORIGINIE HUBA, gdzie token ofiary siedzi w tym samym URL-u.
     'X-Content-Type-Options': 'nosniff',
@@ -1092,11 +1094,8 @@ async function handleInboxBlob(req, res, { token, param }) {
 // === Server ===
 
 const server = http.createServer(async (req, res) => {
-  // CORS for dev
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
+  // Bez nagłówków CORS: panel jest same-origin, a skrypty i webhooki nie są przeglądarką.
+  // `Access-Control-Allow-Origin` pozwalałby obcej stronie czytać odpowiedzi API.
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     return res.end();
@@ -1110,7 +1109,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Ask endpoint: /ask/:token — publiczny (dostępny przez Funnel) jak webhook.
-    // KONTRAKT KOLEJNOŚCI matcherów: webhook → ask → inbox → guard XFF → api/static.
+    // KONTRAKT KOLEJNOŚCI matcherów: webhook → ask → inbox → guard XFF → guard Host → api/static.
     // Publiczne endpointy (webhook/ask/inbox) MUSZĄ stać PRZED guardem X-Forwarded-For
     // (ruch z Funnela ma nagłówek XFF — inaczej 403 i endpoint jest martwy), a guard MUSI
     // zostać przed api/static (inaczej dashboard — w tym prywatne /api/inbox/members — robi
@@ -1142,6 +1141,11 @@ const server = http.createServer(async (req, res) => {
       return error(res, 'Dashboard only accessible via Tailscale', 403);
     }
 
+    // Obca domena w Host — guard cross-origin jej nie zatrzyma (opis w lib/host-guard.js).
+    if (!isAllowedHost({ host: req.headers.host })) {
+      return error(res, 'Unknown Host header (own domain: set CLAUDE_CRON_ALLOWED_HOSTS)', 403);
+    }
+
     if (req.url.startsWith('/api/')) {
       await handleApi(req, res);
     } else {
@@ -1161,47 +1165,6 @@ const conn = db.getDb();
 // Smoke-test typów: fail-fast gdy node:sqlite zwraca agregaty jako nie-number (R4)
 db.assertDbReturnsNumbers(conn);
 
-// Reaper: osierocone runy 'running' z przerwanego procesu → 'killed' (gasi wiszący kill-bar)
-const reapedRuns = db.reapOrphanedRuns();
-if (reapedRuns.length > 0) console.log(`[reaper] Oznaczono ${reapedRuns.length} przerwany(ch) run(ów) jako zatrzymane`);
-
-// Runy teczki ask wśród zebranych → ❌ „przerwane przez restart" na komunikator (R7 „nigdy
-// cisza"); zwykłe joby dalej tylko log powyżej. Wysyłka fire-and-forget wewnątrz modułu ask
-// (pad kanału nie blokuje startu), kontrakt notifyRunOutcome/„killed milczy" nietknięty.
-ask.notifyInterruptedAskRuns(reapedRuns);
-
-// Seed joba inbox sync (S-2: brak joba = cicha śmierć Skrzynki) — tylko gdy inbox
-// skonfigurowany; fire-and-forget, nie blokuje startu.
-// Który job powstaje, rozstrzyga rola maszyny (state.inbox_role) — log ma mówić prawdę o tym,
-// co faktycznie zaseedowano, a nie zawsze o syncu.
-const SEEDED_JOB_NAMES = {
-  'seeded:sync': inboxSeed.JOB_NAME,
-  'seeded:auto-reply': inboxSeed.ASSISTANT_JOB_NAME,
-};
-// onJobCreated: seed jest ASYNC, a `scheduler.start()` niżej leci synchronicznie — czyta
-// więc listę jobów, w której świeżo zaseedowanego joba jeszcze nie ma. Bez przeplanowania
-// job stoi z `next_run: null` i zero runów aż do następnego restartu daemona (potwierdzone
-// na VPS-ie 27.07: 1,5 h działania, zero uruchomień auto-reply). Hak jest bezpieczny przy
-// starcie: gdy odpala się przed `scheduler.start()`, ten i tak zaplanuje wszystko od nowa.
-inboxSeed.seedInboxSyncJob({ onJobCreated: () => scheduler.rescheduleAll() }).then((result) => {
-  const jobName = SEEDED_JOB_NAMES[result];
-  if (jobName) console.log(`[seed] Utworzono job "${jobName}" (inbox skonfigurowany, joba brakowało)`);
-});
-
-// Starter-taski przy KAŻDYM boocie (decyzja 07.08: „aktualizacje i instalacje pilnują
-// podstawowych tasków") — aktualizacja pullem/przyciskiem nie odpala setup.mjs, więc nowe
-// szablony docierały tylko do świeżych instalacji. Sentinel per task = skasowany przez
-// usera nie wraca; rola `agent` (VPS) pomijana w środku. Seed nie może ubić startu daemona.
-try {
-  const { seedStarterJobsAtBoot } = require('./lib/starter-jobs');
-  const starter = seedStarterJobsAtBoot({ onJobCreated: () => scheduler.rescheduleAll() });
-  if (starter.added.length > 0) {
-    console.log(`[seed] Dodano starter-taski: ${starter.added.join(', ')}`);
-  }
-} catch (err) {
-  console.error(`[seed] Seed starter-tasków przy boocie padł: ${err.message}`);
-}
-
 // Adres huba skrzynki czytany RAZ przy starcie — rozstrzyga `is_inbox_hub` w /api/env.
 // Nie przez `loadEnv()`, bo ten mutuje `process.env`, a script-joby dziedziczą env daemona
 // (ta sama pułapka, przed którą broni się snapshot w inbox-seed). Fire-and-forget: gdy pliku
@@ -1215,23 +1178,83 @@ import('./scripts/inbox/env-loader.mjs')
   })
   .catch(() => { /* brak pliku sekretu = maszyna bez skrzynki = nie hub */ });
 
-// Start scheduler
-scheduler.start();
+// Wszystko, co rusza rutyny, startuje DOPIERO po zajęciu portu. Inaczej drugi proces na tym
+// samym porcie (ręczny `npm start` obok autostartu) zebrałby reaperem żywe przebiegi
+// pierwszego i odpalił zaległe rutyny, zanim dowie się, że port jest zajęty.
+// Callback `listen` jest synchroniczny, więc żadne żądanie nie wyprzedzi tej funkcji.
+function boot() {
+  // Reaper: osierocone runy 'running' z przerwanego procesu → 'killed' (gasi wiszący kill-bar)
+  const reapedRuns = db.reapOrphanedRuns();
+  if (reapedRuns.length > 0) console.log(`[reaper] Oznaczono ${reapedRuns.length} przerwany(ch) run(ów) jako zatrzymane`);
 
-// Retencja bajtów załączników skrzynki (R11) — przemiatanie IN-PROCESS na hubie, świadomie
-// nie jako script-job: drugi proces otwierałby drugie połączenie do `inbox.db` w trakcie
-// transferów. Guard jest FUNKCJĄ liczoną przy każdym przemiataniu, nie wartością z linii
-// startu: `inboxHubUrl` wypełnia asynchroniczny import wyżej, a lista członków zmienia się
-// w locie — policzony raz odpowiadałby na stan sprzed odczytu pliku sekretu.
-inboxRetention.startInboxRetention({ isHub: currentIsInboxHub });
+  // Runy teczki ask wśród zebranych → ❌ „przerwane przez restart" na komunikator (R7 „nigdy
+  // cisza"); zwykłe joby dalej tylko log powyżej. Wysyłka fire-and-forget wewnątrz modułu ask
+  // (pad kanału nie blokuje startu), kontrakt notifyRunOutcome/„killed milczy" nietknięty.
+  ask.notifyInterruptedAskRuns(reapedRuns);
 
-server.listen(PORT, () => {
-  console.log(`\n🫀  Puls running at http://localhost:${PORT}`);
-  console.log(`   Press Ctrl+C to stop\n`);
+  // Seed joba inbox sync (S-2: brak joba = cicha śmierć Skrzynki) — tylko gdy inbox
+  // skonfigurowany; fire-and-forget, nie blokuje startu.
+  // Który job powstaje, rozstrzyga rola maszyny (state.inbox_role) — log ma mówić prawdę o tym,
+  // co faktycznie zaseedowano, a nie zawsze o syncu.
+  const SEEDED_JOB_NAMES = {
+    'seeded:sync': inboxSeed.JOB_NAME,
+    'seeded:auto-reply': inboxSeed.ASSISTANT_JOB_NAME,
+  };
+  // onJobCreated: seed jest ASYNC, a `scheduler.start()` niżej leci synchronicznie — czyta
+  // więc listę jobów, w której świeżo zaseedowanego joba jeszcze nie ma. Bez przeplanowania
+  // job stoi z `next_run: null` i zero runów aż do następnego restartu daemona (potwierdzone
+  // na VPS-ie 27.07: 1,5 h działania, zero uruchomień auto-reply). Hak jest bezpieczny przy
+  // starcie: gdy odpala się przed `scheduler.start()`, ten i tak zaplanuje wszystko od nowa.
+  inboxSeed.seedInboxSyncJob({ onJobCreated: () => scheduler.rescheduleAll() }).then((result) => {
+    const jobName = SEEDED_JOB_NAMES[result];
+    if (jobName) console.log(`[seed] Utworzono job "${jobName}" (inbox skonfigurowany, joba brakowało)`);
+  });
+
+  // Starter-taski przy KAŻDYM boocie (decyzja 07.08: „aktualizacje i instalacje pilnują
+  // podstawowych tasków") — aktualizacja pullem/przyciskiem nie odpala setup.mjs, więc nowe
+  // szablony docierały tylko do świeżych instalacji. Sentinel per task = skasowany przez
+  // usera nie wraca; rola `agent` (VPS) pomijana w środku. Seed nie może ubić startu daemona.
+  try {
+    const { seedStarterJobsAtBoot } = require('./lib/starter-jobs');
+    const starter = seedStarterJobsAtBoot({ onJobCreated: () => scheduler.rescheduleAll() });
+    if (starter.added.length > 0) {
+      console.log(`[seed] Dodano starter-taski: ${starter.added.join(', ')}`);
+    }
+  } catch (err) {
+    console.error(`[seed] Seed starter-tasków przy boocie padł: ${err.message}`);
+  }
+
+  // Start scheduler
+  scheduler.start();
+
+  // Retencja bajtów załączników skrzynki (R11) — przemiatanie IN-PROCESS na hubie, świadomie
+  // nie jako script-job: drugi proces otwierałby drugie połączenie do `inbox.db` w trakcie
+  // transferów. Guard jest FUNKCJĄ liczoną przy każdym przemiataniu, nie wartością z linii
+  // startu: `inboxHubUrl` wypełnia asynchroniczny import wyżej, a lista członków zmienia się
+  // w locie — policzony raz odpowiadałby na stan sprzed odczytu pliku sekretu.
+  inboxRetention.startInboxRetention({ isHub: currentIsInboxHub });
+
+  // Prevent Windows sleep (no-op on Mac/Linux)
+  keepAwake.start();
+}
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[server] Port ${PORT} jest zajęty — Puls już tu działa albo używa go inny program. Ten proces kończy pracę.`);
+  } else {
+    console.error(`[server] Nie mogę nasłuchiwać na porcie ${PORT}: ${err.message}`);
+  }
+  process.exit(1);
 });
 
-// Prevent Windows sleep (no-op on Mac/Linux)
-keepAwake.start();
+listen(server, {
+  port: PORT,
+  onListening: () => {
+    boot();
+    console.log(`\n🫀  Puls running at http://localhost:${PORT}`);
+    console.log(`   Press Ctrl+C to stop\n`);
+  },
+});
 
 // Graceful shutdown
 process.on('SIGINT', () => {

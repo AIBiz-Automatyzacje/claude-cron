@@ -47,7 +47,8 @@ Ręczny router na czystym `node:http`, match po `segments`/`method`. Serwuje `pu
 
 - **Proxy `/api/vps/*` → instancja VPS** (dashboard przełącza widok `local`/`vps` bez osobnego portu).
 - **Blokada zewnętrzna**: request z `X-Forwarded-For` (Tailscale Funnel) dostaje 403 na wszystkim poza `/webhook/*`, `/ask/*` i `/inbox/v1/*`. Dashboard jest dostępny **tylko** przez Tailscale.
-- **Kolejność matcherów (kontrakt): webhook → ask → inbox → guard XFF → api/static.** Publiczne endpointy przed guardem, guard przed api/static.
+- **Kolejność matcherów (kontrakt): webhook → ask → inbox → guard XFF → guard Host → api/static.** Publiczne endpointy przed guardami, guardy przed api/static.
+- **Nasłuch** (`lib/listen.js`): macOS/Windows tylko loopback, Linux wszystkie interfejsy; `CLAUDE_CRON_HOST` zmienia. **Guard Host** (`lib/host-guard.js`): obca domena → 403 (`CLAUDE_CRON_ALLOWED_HOSTS`). Zero nagłówków CORS.
 - **`POST /ask/:token`**: opt-in `ASK_ENABLED=1` (bez niego 403); token z URL + nagłówek `X-Secret`, oba porównania `timingSafeEqual` zawsze. Kody błędów tylko dla intruzów (403/405/413 bez szczegółów); wszystko „dla człowieka” = 200 text/plain. Body (czytane PRZED autoryzacją) przez `readTextBody` z capem 64 KB.
 - **Inbox**: `/inbox/v1/:token/*` (ping/pull/done/send/claim-query) jest publiczny. `/api/inbox/members` (GET/POST/DELETE) jest prywatny: za guardem XFF **i** za guardem cross-origin `isCrossOriginRequest` (`Origin ≠ Host` na mutujących → 403). POST zwraca pełny token jednorazowo (GET zawsze maskuje); brak `WEBHOOK_BASE_URL` = 503 PRZED utworzeniem członka.
 - **Settings powiadomień**: `GET/PUT /api/settings/notifications` — GET zawsze zamaskowany; PUT whitelist 3 kluczy state, tylko stringi, pusty string czyści klucz (fallback env wraca). `POST /api/settings/notifications/push-to-vps` — push robi serwer z własnego state/env, dashboard nigdy nie operuje pełnymi sekretami; 503 brak VPS, 400 nic do wysłania, 502 pad pusha.
