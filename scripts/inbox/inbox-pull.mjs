@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as inboxClient from './inbox-client.mjs';
 import { loadEnv } from './env-loader.mjs';
+import { ZERO_WIDTH, neutralizeMarkers, neutralizeTitle } from './neutralize.mjs';
 
 const TOP_N_IN_DASHBOARD = 3;
 
@@ -198,13 +199,10 @@ function renderAttachmentLines(m, isDownloaded) {
 // Bez neutralizacji nadawca wstawiał w treść własny odhaczony `- [x] Pobierz … %% att:<id> %%`
 // i WYMUSZAŁ pobranie pliku (do 25 MB, rozsiewanego przez Obsidian Sync) na maszynę odbiorcy
 // bez żadnej jego akcji; ten sam trik z `%% id:… thread:… %%` podszywa się pod kotwicę wątku.
-// Zerowej szerokości spacja (budowana z kodu, nie wklejona do źródła) rozbija oba wzorce,
+// Zerowej szerokości spacja (neutralize.mjs) rozbija oba wzorce,
 // a dla człowieka linia wygląda identycznie.
 function neutralizeContentLine(line) {
-  const zeroWidth = String.fromCharCode(0x200b);
-  return line
-    .replace(/^(\s*)-(\s*\[)/, `$1-${zeroWidth}$2`)
-    .replaceAll('%%', `%${zeroWidth}%`);
+  return neutralizeMarkers(line.replace(/^(\s*)-(\s*\[)/, `$1-${ZERO_WIDTH}$2`));
 }
 
 function renderMessage(m, isDownloaded = defaultIsDownloaded, me = null) {
@@ -260,7 +258,7 @@ export function renderThreadCallout(thread, anchor, me, isDownloaded = defaultIs
   const messages = thread.map(m => renderMessage(m, isDownloaded, me)).join('\n');
 
   return [
-    `> [!${name}${isFresh ? '|fresh' : ''}]- ${root.title}`,
+    `> [!${name}${isFresh ? '|fresh' : ''}]- ${neutralizeTitle(root.title)}`,
     `> ${tags} ${meta}`,
     '>',
     messages,
@@ -278,10 +276,10 @@ export function renderThreadCallout(thread, anchor, me, isDownloaded = defaultIs
 
 function renderDashboardLine(row) {
   const emoji = TYPE_EMOJI[row.type] || '📝';
-  return `- ${emoji} @${row.from_user} · ${fmtTimeShort(row.created_at)} — **${row.title}**`;
+  return `- ${emoji} @${row.from_user} · ${fmtTimeShort(row.created_at)} — **${neutralizeTitle(row.title)}**`;
 }
 function renderDelegatedLine(row) {
-  return `- ${delegateIcon(row.created_at)} @${row.to_user} · czeka ${ago(row.created_at)} — **${row.title}**`;
+  return `- ${delegateIcon(row.created_at)} @${row.to_user} · czeka ${ago(row.created_at)} — **${neutralizeTitle(row.title)}**`;
 }
 // Każda delegacja = OSOBNY zwijany callout (spójnie z kartami Otrzymanych): tytuł widoczny
 // i klikalny (fold), w środku pill czasu + data + pełna treść wysłanej wiadomości.
@@ -291,11 +289,11 @@ export function renderDelegatedCallout(rows) {
     const icon = delegateIcon(row.created_at);
     const stale = icon === '⚠️';
     const threadId = row.thread_id || row.id;
-    const head = `> [!delegated]- ${TYPE_EMOJI[row.type] || '📝'} ${row.title} · @${row.to_user} ` +
+    const head = `> [!delegated]- ${TYPE_EMOJI[row.type] || '📝'} ${neutralizeTitle(row.title)} · @${row.to_user} ` +
       `<span class="os-since">wysłane ${fmtTime(row.created_at)}</span>`;
     const meta = `> <span class="os-wait${stale ? ' stale' : ''}">${icon} czeka ${ago(row.created_at)}</span>`;
     const content = (row.content || '').trim();
-    const body = content ? ['>', ...content.split('\n').map(l => `> ${l}`)] : [];
+    const body = content ? ['>', ...content.split('\n').map(l => `> ${neutralizeContentLine(l)}`)] : [];
     return [head, meta, ...body, `> %% thread:${threadId} %%`].join('\n');
   }).join('\n\n');
 }

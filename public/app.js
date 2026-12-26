@@ -551,8 +551,10 @@ async function pollUpdateProgress() {
   // `revisionsMatch`/`finishUpdateWatch` jako pad sieci i chował go w logu debug —
   // czyli realny bug w panelu wyglądałby jak spodziewany restart serwera.
   let status = null;
+  let update = null;
   try {
     status = await fetch('/api/status').then(r => r.json());
+    update = await fetch('/api/update').then(r => r.json());
   } catch (err) {
     // Pad fetcha w trakcie restartu jest SPODZIEWANY, więc nie alarmujemy użytkownika —
     // ale nie znika bez śladu: `debug` zostawia powód w konsoli, żeby diagnoza „czemu
@@ -572,6 +574,15 @@ async function pollUpdateProgress() {
       finishUpdateWatch(`Zaktualizowano do ${shortRevision(revision)}. Odśwież stronę, żeby wczytać nowy panel.`);
       return;
     }
+  }
+
+  // Stary serwer żyje i zna powód porażki. Pokazujemy go od razu i zostawiamy przycisk.
+  if (update && update.last_error && update.in_progress === false) {
+    clearInterval(updateWatch.timer);
+    updateWatch = null;
+    updateInfo = update;
+    renderUpdateBar();
+    return;
   }
 
   if (Date.now() - updateWatch.startedAt > UPDATE_TIMEOUT_MS) {

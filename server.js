@@ -57,8 +57,8 @@ try {
   console.error(`[api-token] Nie odczytałem ani nie utworzyłem tokenu API: ${err.message}`);
 }
 const INSTANCE_FILE = instanceFile.instanceFilePath(require('./lib/config').DB_PATH);
-const { isAllowedHost } = require('./lib/host-guard');
-const { listen } = require('./lib/listen');
+const { createHostGuard } = require('./lib/host-guard');
+const { LISTEN_HOST_STATE_KEY, listen, resolveListenHosts } = require('./lib/listen');
 const { NOT_HANDLED, json, error, parseBody, BodyTooLargeError, matchRoute, isCrossOriginRequest } = require('./routes/http');
 
 // Keep-awake czyta tryb z state przy każdym odświeżeniu (raz na minutę i po PUT),
@@ -225,6 +225,9 @@ async function handleWebhook(req, res, token) {
   const job = db.getJobByWebhookToken(token);
   if (!job) {
     return error(res, 'Invalid webhook token', 404);
+  }
+  if (!job.enabled) {
+    return error(res, 'Job is disabled', 409);
   }
 
   // GET niesie dane w query stringu (?id=recXXX), POST w ciele. Jedno i drugie
@@ -597,7 +600,13 @@ async function handleInboxBlob(req, res, { token, param }) {
 
 // === Server ===
 
+const hostGuard = createHostGuard();
+
 const server = http.createServer(async (req, res) => {
+  // Panel nie ma hasła, więc cudza strona osadzająca go w ramce mogłaby wyłudzić kliknięcie.
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+
   // Bez nagłówków CORS (krok 1, funkcja #5): globalne `Access-Control-Allow-Origin: *`
   // pozwalało każdej stronie otwartej w przeglądarce ODCZYTAĆ odpowiedzi API z localhost
   // (lista rutyn, wyniki przebiegów, ustawienia). Dashboard jest same-origin, Launcher
@@ -668,8 +677,8 @@ const server = http.createServer(async (req, res) => {
 
     // DNS rebinding (opis w lib/host-guard.js): Origin i Host obcej strony są wtedy zgodne,
     // więc guard cross-origin jej nie zatrzyma.
-    if (!isAllowedHost({ host: req.headers.host })) {
-      return error(res, 'Unknown Host header (own domain: set CLAUDE_CRON_ALLOWED_HOSTS)', 403);
+    if (!await hostGuard.allows(req.headers.host)) {
+      return error(res, 'Unknown Host header (add your own name or domain to CLAUDE_CRON_ALLOWED_HOSTS)', 403);
     }
 
     if (req.url.startsWith('/api/')) {
@@ -789,7 +798,7 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-listen(server, { port: PORT, onListening: () => {
+listen(server, { port: PORT, hosts: resolveListenHosts({ saved: db.getState(LISTEN_HOST_STATE_KEY) }), onListening: () => {
   boot();
   // Wersja, która przepracowała 5 minut, jest potwierdzona — od teraz to ona jest celem
   // ewentualnego powrotu (zagrożenie #9).
