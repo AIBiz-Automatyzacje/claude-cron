@@ -613,6 +613,49 @@ test_resolve_tarball_source_respects_explicit_url() {
   reset_tarball_vars
 }
 
+# --- Aktualizacja z panelu (tryb nieinteraktywny) ---
+test_update_failure_keeps_old_install() {
+  local old="$SANDBOX/upd-fail" fresh="$SANDBOX/upd-fail-fresh" out
+  mkdir -p "$old/data" "$old/.node" "$fresh"
+  echo "baza" > "$old/data/claude-cron.db"
+  out="$(INSTALL_DIR="$old"; NONINTERACTIVE=1
+    extract_repo_from_tarball() { echo "$fresh"; }
+    resolve_tarball_source() { :; }
+    ask_install_dir() { :; }
+    ensure_portable_node() { :; }
+    ensure_dependencies() { fail "npm padł"; }
+    stop_puls_processes() { echo ZATRZYMANO; }
+    run_bootstrap 2>&1)" || true
+  if [ -f "$old/data/claude-cron.db" ] && [ -d "$old/.node" ] \
+    && [[ "$out" == *"npm padł"* ]] && [[ "$out" != *ZATRZYMANO* ]]; then
+    pass "aktualizacja: pad npm zostawia działający serwer i nietkniętą instalację"
+  else
+    problem "aktualizacja: pad npm ruszył starą instalację (wyjście: $out)"
+  fi
+}
+
+test_update_stops_requesting_pid() {
+  local pid
+  sleep 60 & pid=$!
+  UPDATE_PID="$pid" stop_puls_processes "$SANDBOX/nie-ma" >/dev/null
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid"; problem "stop_puls_processes nie zatrzymał serwera wskazanego PID-em"
+  else
+    pass "stop_puls_processes zatrzymuje serwer wskazany PID-em i czeka na jego koniec"
+  fi
+  wait "$pid" 2>/dev/null || true
+}
+
+test_fail_visible_in_command_substitution() {
+  local err
+  err="$( { x="$(fail "powód")"; } 2>&1 )" || true
+  if [[ "$err" == *"powód"* ]]; then
+    pass "fail: komunikat nie ginie w podstawieniu komendy"
+  else
+    problem "fail: komunikat zginął w podstawieniu komendy"
+  fi
+}
+
 echo "== install.sh — testy bootstrap/preserve =="
 test_preserve_moves_data_and_node
 test_preserve_noop_when_no_old
@@ -642,6 +685,9 @@ test_fetch_ref_sha_handles_single_line_json
 test_resolve_tarball_source_with_sha
 test_resolve_tarball_source_fallback_on_api_failure
 test_resolve_tarball_source_respects_explicit_url
+test_update_failure_keeps_old_install
+test_update_stops_requesting_pid
+test_fail_visible_in_command_substitution
 
 echo ""
 echo "Wynik: ${PASS} PASS / $((PASS + FAIL)) total"

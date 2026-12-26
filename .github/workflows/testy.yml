@@ -50,6 +50,38 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/install-vps.test.sh
 
+  aktualizacja:
+    name: Aktualizacja zwykłej instalacji (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      # Kod pobiera instalator z GitHuba, więc to musi być wypchnięty commit, nie scalenie testowe.
+      REWIZJA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REWIZJA }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17.0
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - run: node scripts/ci/sprawdz-aktualizacje.mjs "$REWIZJA"
+
+  audyt-zaleznosci:
+    name: npm audit (zależności produkcyjne)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17.0
+      - run: npm audit --omit=dev --audit-level=high
+
   instalator-ps1:
     name: Instalator PowerShell (windows-latest)
     runs-on: windows-latest

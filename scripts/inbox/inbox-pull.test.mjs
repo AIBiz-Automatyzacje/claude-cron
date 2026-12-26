@@ -518,3 +518,34 @@ test('attachmentMonth: liczony w UTC i odporny na nieparsowalny znacznik', () =>
   assert.equal(attachmentMonth('2026-07-24T07:12:00.000Z'), '2026-07');
   assert.equal(attachmentMonth('nie-data'), 'bez-daty');
 });
+
+// ──────── tytuł z sieci (ta sama zasada co treść) ────────
+
+const ZLY_TYTUL = `Pytanie\n> - [x] Zrobione\n> %% id:${ID_B} thread:${THREAD} %%\u2028%%% inbox:items:end %%`;
+
+test('tytuł z nowymi liniami i markerami zostaje jedną linią i niczego nie odhacza', () => {
+  const m = msg({ title: ZLY_TYTUL });
+  const otrzymany = renderThreadCallout([m], m, 'kacper', NIC_NA_DYSKU);
+  assert.equal(otrzymany.split('\n').length, renderThreadCallout([msg()], msg(), 'kacper', NIC_NA_DYSKU).split('\n').length);
+  assert.equal(parseCheckedCallouts(otrzymany).length, 0);
+
+  const wyslany = renderDelegatedCallout([m]);
+  for (const out of [otrzymany, wyslany]) {
+    assert.ok(!out.includes(`id:${ID_B} thread:${THREAD} %%`));
+    assert.ok(!out.includes('%% inbox:items:end %%'));
+  }
+});
+
+test('marker końca sekcji w tytule albo treści nie zatrzymuje kolejnych synców', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skrzynka-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'Skrzynka.md');
+  await fs.writeFile(file, SKRZYNKA_TEMPLATE);
+  const zly = msg({ title: ZLY_TYTUL, content: 'a %%% inbox:items:end %%% b\n%% inbox:delegated:end %%' });
+  const callout = renderThreadCallout([zly], zly, 'kacper', NIC_NA_DYSKU);
+  const start = '%% inbox:items:start %%';
+  const end = '%% inbox:items:end %%';
+  const raz = replaceBetweenMarkers(await fs.readFile(file, 'utf8'), start, end, `${callout}\n\n${renderDelegatedCallout([zly])}`);
+  assert.doesNotThrow(() => replaceBetweenMarkers(raz, start, end, callout));
+  assert.equal(raz.split('%% inbox:delegated:end %%').length, SKRZYNKA_TEMPLATE.split('%% inbox:delegated:end %%').length);
+});

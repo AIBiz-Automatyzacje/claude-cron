@@ -13,8 +13,8 @@ const executor = require('./lib/executor');
 const skills = require('./lib/skills');
 const platform = require('./lib/platform');
 const keepAwake = require('./lib/keep-awake');
-const { listen } = require('./lib/listen');
-const { isAllowedHost } = require('./lib/host-guard');
+const { LISTEN_HOST_STATE_KEY, listen, resolveListenHosts } = require('./lib/listen');
+const { createHostGuard } = require('./lib/host-guard');
 const inboxSeed = require('./lib/inbox-seed');
 const inboxDb = require('./lib/inbox-db');
 const { isInboxHub } = require('./lib/inbox-hub');
@@ -722,6 +722,9 @@ async function handleWebhook(req, res, token) {
   if (!job) {
     return error(res, 'Invalid webhook token', 404);
   }
+  if (!job.enabled) {
+    return error(res, 'Job is disabled', 409);
+  }
 
   // GET niesie dane w query stringu (?id=recXXX), POST w ciele. Jedno i drugie
   // ląduje w tym samym miejscu, żeby skrypty miały jeden format do czytania.
@@ -1093,7 +1096,13 @@ async function handleInboxBlob(req, res, { token, param }) {
 
 // === Server ===
 
+const hostGuard = createHostGuard();
+
 const server = http.createServer(async (req, res) => {
+  // Panel nie ma hasła, więc cudza strona osadzająca go w ramce mogłaby wyłudzić kliknięcie.
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+
   // Bez nagłówków CORS: panel jest same-origin, a skrypty i webhooki nie są przeglądarką.
   // `Access-Control-Allow-Origin` pozwalałby obcej stronie czytać odpowiedzi API.
   if (req.method === 'OPTIONS') {
@@ -1142,8 +1151,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Obca domena w Host — guard cross-origin jej nie zatrzyma (opis w lib/host-guard.js).
-    if (!isAllowedHost({ host: req.headers.host })) {
-      return error(res, 'Unknown Host header (own domain: set CLAUDE_CRON_ALLOWED_HOSTS)', 403);
+    if (!await hostGuard.allows(req.headers.host)) {
+      return error(res, 'Unknown Host header (add your own name or domain to CLAUDE_CRON_ALLOWED_HOSTS)', 403);
     }
 
     if (req.url.startsWith('/api/')) {
@@ -1249,6 +1258,7 @@ server.on('error', (err) => {
 
 listen(server, {
   port: PORT,
+  hosts: resolveListenHosts({ saved: db.getState(LISTEN_HOST_STATE_KEY) }),
   onListening: () => {
     boot();
     console.log(`\n🫀  Puls running at http://localhost:${PORT}`);

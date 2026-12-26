@@ -348,21 +348,22 @@ Potem w każdym jobie zaznacz checkbox **Telegram** — i wyniki lecą na Twój 
 
 ## 🧰 Podstawowe taski (onboarding)
 
-Puls sam dodaje, bez pytania, gotowy zestaw czterech jobów startowych z `templates/starter-jobs.json`:
+Puls sam dodaje, bez pytania, gotowy zestaw pięciu jobów startowych z `templates/starter-jobs.json`:
 
 | Job | Harmonogram | Skill |
 |-----|-------------|-------|
 | Daily memory update | codziennie 6:00 | `memory-update` |
 | Weekly memory update | poniedziałek 8:00 | `memory-update` (tryb weekly) |
 | Reflect tygodniowy | poniedziałek 8:00 | `reflect` |
+| Puls — kontrola spójności | codziennie 9:00 | brak (skrypt Pulsa) |
 | Poszukiwanie nowych skillów | piątek 9:00 | `skill-scout` |
 
 Zasady:
 
 - **Idempotencja po nazwie** — job o tej samej nazwie już istnieje? Zostanie pominięty (re-run setupu niczego nie zdubluje). Taska, którego usuniesz, aktualizacja nie przywraca
 - **Brak skilla = pominięcie z powodem** — jeśli nie masz danego skilla (np. `skill-scout`), setup pominie ten szablon i powie dlaczego
-- Joby startują z **wyłączonymi powiadomieniami** — włączysz je per job w dashboardzie
-- Seed działa **tylko lokalnie** — na VPS taski trafiają tak, jak wszystkie inne (tworzysz je przez dashboard w widoku VPS)
+- Joby startują z **wyłączonymi powiadomieniami** — włączysz je per job w dashboardzie. Wyjątek: „Puls — kontrola spójności” ma włączony Telegram
+- Zestaw dostaje każda maszyna przy starcie Pulsa: komputer i zwykły serwer. Pomijany jest tylko serwer z rolą „agent” w skrzynce zespołu. Jeśli masz Pulsa na komputerze i na serwerze, a oba widzą ten sam vault, wyłącz joby z zestawu na jednym z nich
 
 ---
 
@@ -422,9 +423,10 @@ sudo tailscale funnel --bg 7777
 ## 🔒 Bezpieczeństwo
 
 - **Zadania działają bez pytania o zgodę.** Puls odpala Claude'a z `--dangerously-skip-permissions`, bo w tle nikt nie potwierdzi kroku. Zadanie może więc zrobić na komputerze wszystko, co Ty. Uważaj zwłaszcza na zadania z webhookiem: treść przysłana z zewnątrz trafia do promptu, więc link webhooka traktuj jak hasło.
-- **Panel na Macu i Windowsie widać tylko z tego komputera.** Panel nie ma hasła, dlatego inne urządzenia w sieci (też telefon w tym samym Wi-Fi) go nie otworzą. Na VPS-ie panel jest dostępny przez Tailscale, a port z internetu zamyka firewall.
+- **Panel na Macu i Windowsie widać tylko z tego komputera.** Panel nie ma hasła, dlatego inne urządzenia w sieci (też telefon w tym samym Wi-Fi) go nie otworzą. Na VPS-ie panel jest dostępny przez Tailscale, a port z internetu zamyka firewall. Ustawia go tylko instalator VPS (`install-vps.sh`), dlatego na Linuksie zainstalowanym zwykłym `install.sh` panel też działa tylko lokalnie. Starsza instalacja tego typu: uruchom ponownie `node setup.mjs` i zrestartuj Pulsa.
 - **Dostęp z innych Twoich urządzeń** włączysz zmienną `CLAUDE_CRON_HOST`: wpisz adres Tailscale tego komputera i zrestartuj Pulsa. Mac: `echo 'export CLAUDE_CRON_HOST=100.86.100.113' >> ~/.zshrc`, Windows: `setx CLAUDE_CRON_HOST 100.86.100.113`, potem nowy terminal. Wartość `0.0.0.0` otwiera panel dla całej sieci, więc nie używaj jej w biurze ani w publicznym Wi-Fi.
-- **Własna domena przed panelem** wymaga wpisania jej do `CLAUDE_CRON_ALLOWED_HOSTS` (kilka po przecinku). Bez tego panel odpowie `Unknown Host header`.
+- **Panel otwiera się tylko pod nazwami tej maszyny**: `localhost`, adres IP, nazwa komputera (też z `.local`) i jego nazwa w Tailscale. Własną domenę albo inną nazwę z sieci wpisz do `CLAUDE_CRON_ALLOWED_HOSTS` (kilka po przecinku). Bez tego panel odpowie `Unknown Host header`.
+- **Wyłączone zadanie nie rusza też z webhooka**: link odpowiada kodem 409, dopóki go nie włączysz.
 
 ---
 
@@ -436,7 +438,7 @@ sudo tailscale funnel --bg 7777
 |------------------|---------|
 | Wymusić start serwera | Odpal nową sesję Claude Code w workspace — hook autostartu startuje serwer sam |
 | Przeinstalować od nowa | `curl -fsSL https://raw.githubusercontent.com/AIBiz-Automatyzacje/claude-cron/main/install.sh \| bash` (re-run nie kasuje bazy ani `.node/`) |
-| Zaktualizować kod | `cd ~/claude-cron && git pull` |
+| Zaktualizować kod | Przycisk **Zaktualizuj** w panelu. Gdy panel odpowie, że instalacja nie ma repozytorium git, uruchom raz komendę z wiersza wyżej; zadania i ustawienia zostają, a kolejne aktualizacje pójdą już z przycisku |
 | Sprawdzić co zajmuje port | `lsof -i :7777` |
 
 ### 🪟 Windows
@@ -445,7 +447,7 @@ sudo tailscale funnel --bg 7777
 |------------------|---------|
 | Wymusić start serwera | Odpal nową sesję Claude Code w workspace — hook autostartu startuje serwer sam |
 | Przeinstalować od nowa | `irm https://raw.githubusercontent.com/AIBiz-Automatyzacje/claude-cron/main/install.ps1 \| iex` (re-run nie kasuje bazy ani `.node\`) |
-| Zaktualizować kod | `cd $HOME\claude-cron; git pull` |
+| Zaktualizować kod | Przycisk **Zaktualizuj** w panelu albo komenda z wiersza wyżej |
 | Sprawdzić co zajmuje port | `netstat -ano \| findstr :7777` |
 
 ### Na VPS-ie (przez SSH)

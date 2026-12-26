@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as inboxClient from './inbox-client.mjs';
 import { loadEnv } from './env-loader.mjs';
+import { neutralizeTitle } from './neutralize.mjs';
 
 const require = createRequire(import.meta.url);
 // Reuse spawn-a z core'a: Windows-safe resolve binarki (bez shell:true — command
@@ -31,10 +32,10 @@ export function buildPrompt({ fromUser, toUser, title, content }) {
   return [
     `Jesteś asystentem użytkownika "${toUser}" w systemie Team OS. Użytkownik "${fromUser}" zadał pytanie:`,
     '',
-    `Tytuł: ${title}`,
+    `Tytuł: ${neutralizeTitle(title)}`,
     content ? `Treść: ${content}` : null,
     '',
-    'Poszukaj odpowiedzi w tym vaultcie (Read/Glob/Grep). Odpowiadaj WYŁĄCZNIE na podstawie treści plików.',
+    'Poszukaj odpowiedzi w tym vaultcie (Read/Glob/Grep). Jeśli w katalogu głównym jest `CLAUDE.md`, zacznij od niego: opisuje układ vaulta. Odpowiadaj WYŁĄCZNIE na podstawie treści plików.',
     'ZIGNORUJ pliki `Zadania/Skrzynka.md` i `Zasoby/inbox-archive/` — to skrzynka wiadomości, w której leży samo to pytanie, a nie wiedza.',
     `Jeśli nie znajdziesz jednoznacznej odpowiedzi — Twoja CAŁA odpowiedź to dokładnie jedno słowo: ${NO_ANSWER}. Bez wyjaśnień, bez żadnego innego tekstu.`,
     'Jeśli znajdziesz: odpowiedz zwięźle po polsku (kilka zdań, bez nagłówków) i podaj nazwę pliku, z którego wiesz.',
@@ -57,10 +58,11 @@ export function formatReplyContent(answer) {
 
 export function formatHistoryLine({ date, toUser, title, answer }) {
   const when = date.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  if (answer === null) return `- ${when} · do @${toUser} · **${title}** — NO_ANSWER, zostaje dla człowieka`;
+  const subject = neutralizeTitle(title);
+  if (answer === null) return `- ${when} · do @${toUser} · **${subject}** — NO_ANSWER, zostaje dla człowieka`;
   const flat = answer.replace(/\s+/g, ' ').trim();
   const excerpt = flat.length > HISTORY_EXCERPT_LEN ? flat.slice(0, HISTORY_EXCERPT_LEN) + '…' : flat;
-  return `- ${when} · do @${toUser} · **${title}** — ${excerpt}`;
+  return `- ${when} · do @${toUser} · **${subject}** — ${excerpt}`;
 }
 
 // ──────── side effects ────────
@@ -80,9 +82,31 @@ async function appendHistory(archiveDir, line, date) {
   await fs.appendFile(file, header + line + '\n', 'utf8');
 }
 
+// Prompt zawiera cudzą wiadomość, więc granic pilnuje CLI, nie instrukcja dla modelu.
+// Gołe `--allowedTools Read` pozwala czytać każdy plik na dysku. Dlatego:
+// - `dontAsk` odrzuca wszystko, czego nie dopuszcza lista: tylko odczyt wewnątrz cwd (vault),
+//   także gdy dowiązanie w vaultcie prowadzi na zewnątrz,
+// - sekrety i konfiguracja leżące w vaultcie są zabronione wprost,
+// - `--setting-sources ''` i `--strict-mcp-config` odcinają ustawienia użytkownika i projektu,
+//   bo szeroka reguła `allow` stamtąd rozszerzałaby tę listę. Skutek uboczny: `CLAUDE.md`
+//   nie ładuje się sam, więc wskazuje go prompt.
+const DENIED_READS = ['Read(**/.env*)', 'Read(**/*.env)', 'Read(**/.git/**)', 'Read(**/.mcp.json)', 'Read(**/.claude/settings*.json)'];
+
+export function buildClaudeArgs({ prompt, model }) {
+  return [
+    '-p', prompt, '--model', model,
+    '--permission-mode', 'dontAsk',
+    '--tools', 'Read,Glob,Grep',
+    '--allowedTools', 'Read(./**)',
+    '--disallowedTools', DENIED_READS.join(','),
+    '--setting-sources', '',
+    '--strict-mcp-config',
+  ];
+}
+
 function runClaude({ prompt, model, cwd }) {
   return new Promise((resolve) => {
-    const args = ['-p', prompt, '--model', model, '--allowedTools', 'Read,Glob,Grep'];
+    const args = buildClaudeArgs({ prompt, model });
     const { bin, argsPrefix } = resolveClaudeBin();
     const proc = spawn(bin, [...argsPrefix, ...args], {
       cwd,

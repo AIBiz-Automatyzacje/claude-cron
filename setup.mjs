@@ -1049,6 +1049,23 @@ async function askNotificationSettings(rl) {
   return answers;
 }
 
+// === I/O shell: Linux bez instalatora VPS słucha tylko na tej maszynie ===
+// Firewall zamykający port ustawia wyłącznie scripts/install-vps.sh. Po zwykłym install.sh
+// panel bez hasła byłby widoczny z sieci. Serwer z install-vps.sh poznajemy po usłudze
+// systemd i nie ruszamy: jego właściciel ogląda panel przez Tailscale.
+const VPS_SERVICE_FILE = '/etc/systemd/system/claude-cron.service';
+
+export function limitListenToThisMachine({
+  platform = process.platform,
+  isVpsInstall = fs.existsSync(VPS_SERVICE_FILE),
+  db = require('./lib/db'),
+} = {}) {
+  if (platform !== 'linux' || isVpsInstall) return false;
+  db.setState(require('./lib/listen').LISTEN_HOST_STATE_KEY, 'localhost');
+  db.close();
+  return true;
+}
+
 // === I/O shell: zapis payloadu powiadomień do state lokalnej DB ===
 // Wołany PO smoke-teście (baza zweryfikowana); getDb() otwiera połączenie lazy po
 // db.close() ze smoke-testu, migrate() jest idempotentny.
@@ -1519,6 +1536,10 @@ async function main() {
   console.log('\n[info] Smoke-test bazy danych...');
   await runSmokeTest();
   console.log('[ok] Smoke-test DB przeszedł — typy zgodne.');
+
+  if (limitListenToThisMachine()) {
+    console.log('[ok] Panel widoczny tylko z tej maszyny. Dostęp z innych urządzeń: zmienna CLAUDE_CRON_HOST (README, „Bezpieczeństwo”).');
+  }
 
   // Zapis powiadomień do state dopiero teraz — baza zweryfikowana smoke-testem.
   if (notifyPayload) {
