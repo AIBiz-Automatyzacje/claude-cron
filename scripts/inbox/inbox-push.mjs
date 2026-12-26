@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as inboxClient from './inbox-client.mjs';
 import { loadEnv } from './env-loader.mjs';
+import { neutralizeMarkers, neutralizeTitle } from './neutralize.mjs';
 
 // ──────── parser ────────
 // Wyciąga z Skrzynki tylko sekcję 📥 Otrzymane (między markerami).
@@ -106,17 +107,6 @@ export function archiveThreadMarker(threadId) {
   return `%% thread:${threadId} %%`;
 }
 
-// Treść wiadomości pochodzi od INNEGO członka przez hub — to wejście niezaufane, a renderujemy
-// je dosłownie do tego samego pliku, w którym `%% thread:<id> %%` decyduje o granicach bloku.
-// Rozbijamy więc `%%` zerowej szerokości spacją: dla człowieka wygląda tak samo, dla parsera
-// archiwum przestaje być markerem (podszycie się pod cudzy wątek = skasowanie cudzej nitki).
-function neutralizeMarkers(text) {
-  // U+200B budowany z kodu, nie wklejony do źródła: niewidzialny znak w pliku źródłowym
-  // jest pułapką dla każdego, kto go później czyta lub edytuje.
-  const zeroWidth = String.fromCharCode(0x200b);
-  return text.replaceAll('%%', `%${zeroWidth}%`);
-}
-
 function threadIdOf(thread) {
   const root = thread[0] || {};
   return root.thread_id || root.id || null;
@@ -129,6 +119,8 @@ export function renderArchiveThread(thread, closedBy) {
   const emoji = TYPE_EMOJI[root.type] || '📨';
   const label = TYPE_LABEL[root.type] || 'Wiadomość';
   const messages = thread.map(m => {
+    // `%% thread:<id> %%` decyduje w tym pliku o granicach bloku: podszycie się pod cudzy
+    // wątek skasowałoby cudzą nitkę.
     const body = neutralizeMarkers(m.content || '').split('\n');
     const head = `> - **@${m.from_user}** · ${fmtTime(m.created_at)} — ${body[0] || ''}`;
     const cont = body.slice(1).map(l => `>   ${l}`);
@@ -136,7 +128,7 @@ export function renderArchiveThread(thread, closedBy) {
   }).join('\n');
   return [
     `> [!note]- ${emoji} @${root.from_user} → @${root.to_user} · ${fmtTime(root.created_at)}`,
-    `> **${label}:** ${root.title}`,
+    `> **${label}:** ${neutralizeTitle(root.title)}`,
     '>',
     messages,
     '>',

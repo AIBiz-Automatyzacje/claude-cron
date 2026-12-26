@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 
 import {
   copySkillDir,
+  limitListenToThisMachine,
   resolveNodeBinPath,
   mergeHookIntoSettings,
   removeHookFromSettings,
@@ -1484,4 +1485,15 @@ test('resolveInstallVersionInput: bez env spada na rewizję z gita (klon dev)', 
 test('resolveInstallVersionInput: brak obu źródeł → unknown, nigdy pusty string', () => {
   const out = resolveInstallVersionInput({ CLAUDE_CRON_INSTALL_REVISION: '  ' }, '');
   assert.deepEqual(out, { revision: 'unknown', source: 'unknown' });
+});
+
+test('limitListenToThisMachine: tylko Linux bez usługi z install-vps.sh dostaje nasłuch lokalny', () => {
+  const run = (options) => {
+    const saved = {};
+    const db = { setState: (key, value) => { saved[key] = value; }, close: () => {} };
+    return [limitListenToThisMachine({ ...options, db }), saved];
+  };
+  assert.deepEqual(run({ platform: 'linux', isVpsInstall: false }), [true, { listen_host: 'localhost' }]);
+  assert.deepEqual(run({ platform: 'linux', isVpsInstall: true }), [false, {}]);
+  assert.deepEqual(run({ platform: 'darwin', isVpsInstall: false }), [false, {}]);
 });

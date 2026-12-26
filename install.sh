@@ -52,6 +52,15 @@ INSTALL_DIR="${INSTALL_DIR:-$INSTALL_DIR_DEFAULT}"
 # .node/ = przenośny Node (oszczędza ponowne pobieranie).
 PRESERVE_DIRS=("data" ".node")
 
+# Tryb NIEINTERAKTYWNY: aktualizacja z panelu instalacji bez gita (lib/updater.js).
+# Podmiana KODU, nie konfiguracja: setup.mjs pomijany, po podmianie zapis wersji i restart.
+NONINTERACTIVE="${CLAUDE_CRON_NONINTERACTIVE:-0}"
+# PID serwera, który zlecił aktualizację. Uruchomiony systemowym Nodem nie ma ścieżki
+# instalacji w linii poleceń, więc find_puls_pids by go nie znalazł.
+UPDATE_PID="${CLAUDE_CRON_UPDATE_PID:-}"
+# Ustawia ensure_portable_node.
+NODE_BIN=""
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -64,7 +73,8 @@ NC='\033[0m'
 info()  { echo -e "${CYAN}[info]${NC} $1"; }
 ok()    { echo -e "${GREEN}[ok]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[warn]${NC} $1"; }
-fail()  { echo -e "${RED}[error]${NC} $1"; exit 1; }
+# Na stderr: w `$(...)` stdout trafia do zmiennej i komunikat by zniknął.
+fail()  { echo -e "${RED}[error]${NC} $1" >&2; exit 1; }
 
 # ============ DOWNLOAD TOOL ============
 
@@ -249,7 +259,7 @@ find_puls_pids() {
 # porcie i nie startuje nowego serwera — user po aktualizacji zostaje na starej wersji.
 # (Parytet ze Stop-PulsProcesses z install.ps1, gdzie powód jest inny: blokady plików.)
 stop_puls_processes() {
-  local dir="${1%/}" snapshot pids pid killed=0
+  local dir="${1%/}" snapshot pids pid stopped=""
   [ -n "$dir" ] || return 0
   command -v ps >/dev/null 2>&1 || return 0
 
@@ -257,16 +267,33 @@ stop_puls_processes() {
   # szukaną ścieżkę) trafiłby na własną listę.
   snapshot="$(ps -axo pid=,command= 2>/dev/null || true)"
   pids="$(find_puls_pids "$dir" "$snapshot")"
+  case "$UPDATE_PID" in
+    ""|*[!0-9]*) ;;
+    *) pids="$(printf '%s\n%s\n' "$pids" "$UPDATE_PID" | sort -u)" ;;
+  esac
 
   for pid in $pids; do
     if [ "$pid" != "$$" ]; then
       info "Zatrzymuję daemona Pulsa (PID $pid) — biegnie ze starego kodu w $dir."
       kill "$pid" 2>/dev/null || true
-      killed=1
+      stopped="$stopped $pid"
     fi
   done
-  [ "$killed" = 1 ] && sleep 1
+  for pid in $stopped; do
+    wait_for_exit "$pid" || { kill -9 "$pid" 2>/dev/null || true; wait_for_exit "$pid" || true; }
+  done
   return 0
+}
+
+# Stary serwer musi naprawdę zniknąć przed podmianą: inaczej pisze do przenoszonej bazy,
+# a nowy pada na zajętym porcie. Do 10 s, bo zamykanie bazy bywa wolne.
+wait_for_exit() {
+  local pid="$1" tries=0
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$tries" -lt 50 ] || return 1
+    tries=$((tries + 1))
+    sleep 0.2
+  done
 }
 
 # Czy da się CZYTAĆ z terminala. Test `-r /dev/tty` kłamie: na macOS węzeł urządzenia
@@ -403,15 +430,37 @@ install_fresh_repo() {
     # PRZED przenoszeniem: stary daemon musi zniknąć, inaczej biegnie dalej ze starym kodem.
     stop_puls_processes "$INSTALL_DIR"
     preserve_existing_dirs "$INSTALL_DIR" "$fresh_dir"
-    # Stara instalacja idzie do kosza w tmp (sprzątane przez trap EXIT).
-    local trash="$tmp_dir/old-install"
-    rm -rf "$trash"
-    mv "$INSTALL_DIR" "$trash"
+    if [ "$NONINTERACTIVE" = "1" ]; then
+      # Aktualizacja bez człowieka: poprzedni kod zostaje obok, żeby było do czego wrócić.
+      rm -rf "${INSTALL_DIR}.previous"
+      mv "$INSTALL_DIR" "${INSTALL_DIR}.previous"
+      # Node ma już świeży katalog; drugi egzemplarz to zbędne 150 MB i przeszkoda dla powrotu.
+      rm -rf "${INSTALL_DIR}.previous/.node"
+    else
+      # Stara instalacja idzie do kosza w tmp (sprzątane przez trap EXIT).
+      local trash="$tmp_dir/old-install"
+      rm -rf "$trash"
+      mv "$INSTALL_DIR" "$trash"
+    fi
   fi
 
   # Świeże repo na miejsce docelowe.
   mv "$fresh_dir" "$INSTALL_DIR"
   ok "Repo gotowe w $INSTALL_DIR"
+}
+
+# Aktualizacja: Node i zależności powstają w świeżym katalogu, ZANIM zatrzymamy serwer.
+# Brak sieci albo pad npm kończy się wtedy działającą starą wersją, a nie maszyną bez Pulsa.
+#   prepare_fresh_repo <swieze-repo>
+prepare_fresh_repo() {
+  if [ -d "$INSTALL_DIR/.node" ]; then
+    cp -R "$INSTALL_DIR/.node" "$1/.node"
+  fi
+  REPO_DIR="$1"
+  ensure_portable_node
+  ensure_dependencies
+  # .node/ jest już w świeżym katalogu (może nowszy), ze starego przechodzą tylko dane.
+  PRESERVE_DIRS=("data")
 }
 
 # Pełny przebieg bootstrap → ustawia REPO_DIR na INSTALL_DIR.
@@ -427,17 +476,25 @@ run_bootstrap() {
   echo -e "  ${DIM}Pobieram repo do ${INSTALL_DIR} (bez git) i konfiguruję.${NC}"
   echo ""
 
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
+  # Globalna, nie `local`: trap EXIT odpala się po wyjściu z funkcji (tryb nieinteraktywny
+  # wraca z main zamiast exec do setup.mjs), a pod `set -u` zmienna lokalna już nie istnieje.
+  BOOTSTRAP_TMP="$(mktemp -d)"
+  local tmp_dir="$BOOTSTRAP_TMP"
+  trap 'rm -rf "${BOOTSTRAP_TMP:-}"' EXIT
 
   resolve_tarball_source
 
   local fresh_dir
   fresh_dir="$(extract_repo_from_tarball "$tmp_dir")"
+  if [ "$NONINTERACTIVE" = "1" ]; then
+    prepare_fresh_repo "$fresh_dir"
+  fi
   install_fresh_repo "$fresh_dir" "$tmp_dir"
 
   REPO_DIR="$INSTALL_DIR"
+  if [ -n "$NODE_BIN" ]; then
+    NODE_BIN="$REPO_DIR/.node/${NODE_BIN##*/.node/}"
+  fi
 }
 
 # ============ PORTABLE NODE (w REPO_DIR/.node) ============
@@ -466,7 +523,10 @@ ensure_portable_node() {
 
   local tmp_dir
   tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' RETURN
+  # Trap RETURN w bashu NIE jest lokalny dla funkcji — bez `trap - RETURN` odpalał się
+  # przy każdym następnym powrocie z funkcji (także z main w trybie nieinteraktywnym),
+  # gdzie `tmp_dir` już nie istnieje, a `set -u` kończył instalator kodem 1.
+  trap 'rm -rf "${tmp_dir:-}"; trap - RETURN' RETURN
 
   info "Pobieram $archive z nodejs.org/dist..."
   download "$dist_base_url/$archive" "$tmp_dir/$archive" \
@@ -553,6 +613,38 @@ handoff_to_setup() {
   fi
 }
 
+# ============ DOMKNIĘCIE AKTUALIZACJI (tryb nieinteraktywny) ============
+
+# Parytet z Invoke-UpdateFinish z install.ps1: zapis data/version.json i start serwera.
+# Pod launchd (autostart systemowy) restart robi `launchctl kickstart -k` — drugi proces
+# obok agenta padałby na zajętym porcie. Bez agenta: serwer w tle jak po setupie.
+update_finish() {
+  info "Tryb nieinteraktywny — pomijam setup.mjs (aktualizacja kodu, nie konfiguracja)."
+  if [ -n "$INSTALL_REVISION" ]; then
+    ( cd "$REPO_DIR" && CLAUDE_CRON_INSTALL_REVISION="$INSTALL_REVISION" CLAUDE_CRON_INSTALL_SOURCE="$INSTALL_SOURCE" \
+      "$NODE_BIN" --disable-warning=ExperimentalWarning -e \
+      "require('./lib/version').writeVersionFile({revision:process.env.CLAUDE_CRON_INSTALL_REVISION,source:process.env.CLAUDE_CRON_INSTALL_SOURCE})" ) \
+      && ok "Wersja instalacji: $INSTALL_REVISION" \
+      || warn "Nie zapisałem wersji instalacji (serwer startuje mimo to)."
+  fi
+  # Wejścia instalatora opisują TĘ aktualizację. Odziedziczone przez serwer przyklejałyby
+  # następną do tego samego archiwum i tej samej rewizji.
+  unset CLAUDE_CRON_TARBALL_URL CLAUDE_CRON_TARBALL_TOPDIR CLAUDE_CRON_INSTALL_REVISION \
+    CLAUDE_CRON_INSTALL_SOURCE CLAUDE_CRON_NONINTERACTIVE CLAUDE_CRON_UPDATE_PID INSTALL_DIR
+  local plist="$HOME/Library/LaunchAgents/com.claude-cron.scheduler.plist"
+  if [ "$(detect_platform)" = "darwin" ] && [ -f "$plist" ]; then
+    launchctl kickstart -k "gui/$(id -u)/com.claude-cron.scheduler" \
+      && ok "Serwer zrestartowany przez autostart systemowy." \
+      || warn "launchctl kickstart nie powiódł się — launchd i tak wskrzesi serwer (KeepAlive)."
+  else
+    # Wszystkie trzy strumienie odpięte: serwer nie może trzymać potoku, w który pisze
+    # wołający (updater, log), bo ten czekałby na EOF do końca życia serwera.
+    ( cd "$REPO_DIR" && nohup "$NODE_BIN" --disable-warning=ExperimentalWarning server.js </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+    ok "Serwer uruchomiony w tle."
+  fi
+  ok "Aktualizacja zakończona."
+}
+
 # ============ MAIN ============
 
 main() {
@@ -573,8 +665,15 @@ main() {
     run_bootstrap
   fi
 
-  ensure_portable_node
-  ensure_dependencies
+  # Przy aktualizacji Node i zależności przyjechały ze świeżym katalogiem (prepare_fresh_repo).
+  if [ -z "$NODE_BIN" ]; then
+    ensure_portable_node
+    ensure_dependencies
+  fi
+  if [ "$NONINTERACTIVE" = "1" ]; then
+    update_finish
+    return 0
+  fi
   handoff_to_setup
 }
 

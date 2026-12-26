@@ -793,6 +793,11 @@ test('updateBarView: dostępna nowa wersja pokazuje komunikat i przycisk', () =>
   assert.match(view.message, /9876543/);
 });
 
+test('updateBarView: po nieudanej aktualizacji powód zastępuje „dostępna nowa wersja", przycisk zostaje', () => {
+  const view = updateBarView({ status: 'available', can_update: true, message: 'Dostępna nowa wersja.', last_error: { message: 'Brak sieci.', log: '/tmp/u.log' } });
+  assert.deepEqual(view, { buttonHidden: false, message: 'Aktualizacja nie powiodła się: Brak sieci. Log: /tmp/u.log' });
+});
+
 test('updateBarView: „nie wiem" NIE jest wyciszane — to stan wymagający reakcji', () => {
   const view = updateBarView({ status: 'unknown', can_update: true, local_revision: 'unknown', message: 'Nie wiem…' });
   assert.equal(view.message, 'Nie wiem…');

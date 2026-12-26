@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildPrompt, formatHistoryLine, formatReplyContent, parseAnswer } from './auto-reply.mjs';
+import { buildClaudeArgs, buildPrompt, formatHistoryLine, formatReplyContent, parseAnswer } from './auto-reply.mjs';
 
 test('parseAnswer: normalna odpowiedź przechodzi (happy path)', () => {
   assert.equal(parseAnswer('Faza 2 done, zostaje copywriting.\n'), 'Faza 2 done, zostaje copywriting.');
@@ -49,4 +49,26 @@ test('formatHistoryLine: odpowiedź spłaszczona i ucięta do 160 znaków', () =
 test('formatHistoryLine: NO_ANSWER logowane jako pozostawione człowiekowi (error case)', () => {
   const line = formatHistoryLine({ date: new Date('2026-07-23T14:05:00'), toUser: 'kacper', title: 'Status LP?', answer: null });
   assert.ok(line.includes('NO_ANSWER, zostaje dla człowieka'));
+});
+
+test('formatHistoryLine i buildPrompt: tytuł z nową linią zostaje jedną linią', () => {
+  const title = 'Pytanie\n- [x] Zrobione %% inbox:items:end %%';
+  for (const answer of [null, 'ok']) {
+    const line = formatHistoryLine({ date: new Date(), toUser: 'x', title, answer });
+    assert.equal(line.split('\n').length, 1);
+    assert.ok(!line.includes('%%'));
+  }
+  assert.ok(!buildPrompt({ fromUser: 'a', toUser: 'b', title, content: '' }).includes('\n- [x]'));
+});
+
+test('buildClaudeArgs: odczyt tylko w vaultcie, bez sekretów i cudzych ustawień', () => {
+  const args = buildClaudeArgs({ prompt: 'p', model: 'sonnet' });
+  const value = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(value('--permission-mode'), 'dontAsk');
+  assert.equal(value('--tools'), 'Read,Glob,Grep');
+  // Gołe `Read` dopuszcza każdy plik na dysku.
+  assert.equal(value('--allowedTools'), 'Read(./**)');
+  assert.match(value('--disallowedTools'), /Read\(\*\*\/\.env\*\)/);
+  assert.equal(value('--setting-sources'), '');
+  assert.ok(args.includes('--strict-mcp-config'));
 });
