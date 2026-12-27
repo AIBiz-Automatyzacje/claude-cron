@@ -59,7 +59,8 @@ mkdir -p "$ROOT/data" "$VAULT/.claude/skills"
 echo "test-instance: http://127.0.0.1:$PORT  (kod: $ROOT, vault: $VAULT)"
 
 # Katalog node na czele PATH: atrapa CLI startuje przez `#!/usr/bin/env node`.
-# CLAUDE_CRON_AUTO_UPDATE=0: aktualizacja w przerwie (#11) przełączyłaby worktree na gałąź kanału.
+# CLAUDE_CRON_DEV_INSTANCE=1: żadnych aktualizacji, także z przycisku — przełączyłyby worktree na
+# gałąź kanału (stable). CLAUDE_CRON_AUTO_UPDATE=0: automat w przerwie (#11) w ogóle nie startuje.
 exec env -i \
   HOME="$HOME" USER="${USER:-}" LANG="${LANG:-en_US.UTF-8}" TERM="${TERM:-dumb}" \
   PATH="$(dirname "$NODE"):/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -70,4 +71,5 @@ exec env -i \
   CLAUDE_CRON_INBOX_BLOBS_DIR="$ROOT/data/inbox-blobs" \
   CLAUDE_CRON_CLAUDE_BIN="$CLAUDE_BIN" \
   CLAUDE_CRON_AUTO_UPDATE="0" \
+  CLAUDE_CRON_DEV_INSTANCE="1" \
   "$NODE" --disable-warning=ExperimentalWarning "$ROOT/server.js"
