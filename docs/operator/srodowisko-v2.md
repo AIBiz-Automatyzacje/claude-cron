@@ -43,6 +43,7 @@ scripts/dev/test-instance.sh          # panel: http://127.0.0.1:7787
 - Zamiast `claude` działa atrapa (`scripts/dev/fake-claude.mjs`), więc nie idzie limit konta. Zachowanie atrapy ustawiasz w treści promptu rutyny: `[atrapa:sleep=30]` (długi przebieg), `[atrapa:fail]` (porażka), `[atrapa:answer=[[no-update]]]` (dokładna odpowiedź).
 - Prawdziwy `claude` tylko świadomie: `PULS_TEST_REAL_CLAUDE=1 scripts/dev/test-instance.sh`.
 - Bezpieczniki: skrypt odmawia startu na porcie 7777, z katalogu, z którego działa produkcja (`repo_dir` w `/api/status`), i na zajętym porcie.
+- Instancja testowa się nie aktualizuje (ani sama, ani przyciskiem). Nowy kod: `git pull` w worktree i ponowny start skryptu.
 
 ## Test migracji na kopii prawdziwej bazy
 
