@@ -36,7 +36,7 @@ Przepływ joba: **cron/webhook/manual → kolejka runów w DB → bramka limitu 
 ### Wynik przebiegu i opcje joba
 
 - **`stream-json.js`** — parser wyjścia CLI: model, sesja, tokeny, limity, notatka z wyniku (`result_note`). Dostaje PEŁNY stdout przed obcięciem, bo `truncate` trzyma ogon, a model jest na początku. `classifyResult` rozpoznaje markery, gdy są całą odpowiedzią: `[[no-update]]` = status `quiet` (poza testem ręcznym), `[[failed: powód]]` = `failed` mimo kodu 0.
-- **`job-options.js`** — walidacja pól `model`, `notify_mode`, `limit_policy`, `check_script`, `allowed_tools` z API oraz `shouldNotify`. Pusta wartość = zachowanie sprzed 2.0.
+- **`job-options.js`** — walidacja pól `model`, `notify_mode`, `limit_policy`, `check_script`, `allowed_tools`, `look` (ikona i kolor rutyny w Launcherze) z API oraz `shouldNotify`. Pusta wartość = zachowanie sprzed 2.0.
 
 ### Dane ekranów
 

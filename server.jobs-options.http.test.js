@@ -130,3 +130,12 @@ test('allowed_tools: zły zapis → 400 i ograniczenie zostaje; PUT bez pola go 
   assert.equal((await call('PUT', `/api/jobs/${job.id}`, { allowed_tools: '' })).body.allowed_tools, '');
   assert.ok((await call('GET', '/api/status')).body.capabilities.includes('jobs.allowed-tools'));
 });
+
+test('look: zapis przez POST i PUT, zły kształt → 400, PUT bez pola go nie zdejmuje', async () => {
+  const job = (await call('POST', '/api/jobs', { name: 'ikona', arguments: 'y', look: 'mail:blue' })).body;
+  assert.equal(job.look, 'mail:blue');
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { look: '<svg>' })).status, 400);
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { name: 'ikona 2' })).body.look, 'mail:blue');
+  assert.equal((await call('PUT', `/api/jobs/${job.id}`, { look: '' })).body.look, '');
+  assert.ok((await call('GET', '/api/status')).body.capabilities.includes('jobs.look'));
+});
