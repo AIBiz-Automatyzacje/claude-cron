@@ -40,6 +40,7 @@ Przepływ joba: **cron/webhook/manual → kolejka runów w DB → bramka limitu 
 
 ### Dane ekranów
 
+- **`usage-backfill.js`** — jednorazowo (flaga `state.usage_backfill_done`) odtwarza tokeny i model przebiegów sprzed 2.0 z końcówki zapisanego `stdout`; bez linii `result` zostaje NULL. Pad nie blokuje startu.
 - **`usage.js`** — `/api/usage`: tokeny dziennie, sumy, podział na joby, okna limitu i wstrzymanie. Wejście liczone razem z cache; bez kwot, bo przy subskrypcji koszt API nie jest rachunkiem.
 - **`schedule-calendar.js`** — `/api/schedule` i `/api/schedule/day`: przeszłość z bazy, przyszłość z cronów, najwyżej 42 dni. Bez wybranego joba pomija `routine=1`.
 - **`cron-terms.js`** — cron tylko do liczenia terminów. Pomija opcję `timezone`, gdy to strefa systemu, bo z nią croner jest ok. 40 razy wolniejszy i blokował pętlę zdarzeń.
