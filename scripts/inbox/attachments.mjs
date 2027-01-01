@@ -238,12 +238,14 @@ async function removeFailedDownload(dest) {
 // nie pobiera NIGDY (R10): job syncu z natury na niej nie powstaje (lib/inbox-seed.js),
 // ale rolę bywa ustawiana ręcznie, więc druga warstwa obrony siedzi tutaj — przed odczytem
 // pliku i przed jakimkolwiek żądaniem do huba.
+// `ids` (karta Pulsa): pobierz te załączniki zamiast odhaczonych w notatce.
 export async function downloadRequestedAttachments({
   client,
   role = null,
   getRole = null,
   skrzynkaPath,
   attachmentsDir,
+  ids = null,
 } = {}) {
   const stats = { downloaded: 0, already: 0, skipped: 0, failed: 0, pullData: null };
 
@@ -251,10 +253,14 @@ export async function downloadRequestedAttachments({
   if (!skrzynkaPath) throw new AttachmentError('downloadRequestedAttachments: brak INBOX_SKRZYNKA_PATH.');
   if (!attachmentsDir) throw new AttachmentError('downloadRequestedAttachments: brak INBOX_ATTACHMENTS_DIR.');
 
-  const raw = await readSkrzynka(skrzynkaPath);
-  if (raw === null) return stats;
-
-  const requested = parseRequestedDownloads(extractInboxSection(raw));
+  let requested;
+  if (ids) {
+    requested = ids.map((id) => ({ attachment_id: id }));
+  } else {
+    const raw = await readSkrzynka(skrzynkaPath);
+    if (raw === null) return stats;
+    requested = parseRequestedDownloads(extractInboxSection(raw));
+  }
   // Brak odhaczeń = brak ruchu w sieci ANI w bazie. To najczęstszy przebieg (sync co minutę,
   // świeży proces), więc i pull po metadane, i odczyt roli maszyny (leniwe otwarcie
   // data/claude-cron.db razem z pełnym migrate) robimy dopiero, gdy jest co pobierać.

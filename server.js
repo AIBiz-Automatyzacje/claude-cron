@@ -166,6 +166,7 @@ const API_ROUTES = [
   require('./routes/runs'),
   require('./routes/insights'),
   require('./routes/inbox-members'),
+  require('./routes/inbox-actions'),
 ];
 
 // Jedno miejsce na pytanie „czy ta instancja jest hubem skrzynki" — odpowiedź czytają DWA

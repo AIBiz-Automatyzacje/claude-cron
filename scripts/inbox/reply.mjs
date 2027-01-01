@@ -49,7 +49,15 @@ export async function main({ client = inboxClient, argv = process.argv } = {}) {
     throw new Error('Usage: reply.mjs --thread-id <uuid> [--content "..." | --content-file <ścieżka>] [--title "..."] [--to <nick>] [--attach <ścieżka>]');
   }
 
-  const pulled = await client.pull();
+  const out = await sendReply({ client, threadId, content, title, to, attach: args.attach });
+  console.log(JSON.stringify(out));
+  return out;
+}
+
+// Odpowiedź bez argumentów i konsoli — woła ją `main` (skill) i `card-action.mjs` (karta Pulsa).
+// `pulled` podaje ten, kto wątek już pobrał i sprawdził.
+export async function sendReply({ client, threadId, content, title, to, attach, pulled: given }) {
+  const pulled = given ?? await client.pull();
   const original = findOriginal(pulled, threadId);
 
   if (!original && !to) {
@@ -65,7 +73,7 @@ export async function main({ client = inboxClient, argv = process.argv } = {}) {
 
   // Bajty PRZED wiadomością (upload dwufazowy) — patrz send.mjs. Prepare idzie PO ustaleniu
   // adresata: nieznany wątek ma się wywalić przed transferem, nie po nim.
-  const attachments = await prepareAttachments(args.attach, { client });
+  const attachments = await prepareAttachments(attach, { client });
 
   const body = {
     thread_id: threadId,
@@ -87,7 +95,6 @@ export async function main({ client = inboxClient, argv = process.argv } = {}) {
     type: message.type,
     auto_close: await autoClose({ client, threadId }),
   };
-  console.log(JSON.stringify(out));
   return out;
 }
 
