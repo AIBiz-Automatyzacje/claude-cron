@@ -66,6 +66,7 @@ const PRIVATE_ROUTES = [
   ['GET', '/api/inbox/members'],
   ['POST', '/api/inbox/members'],
   ['DELETE', '/api/inbox/members/1'],
+  ['POST', '/api/inbox/actions'],
   // Statyki dashboardu też są prywatne (SPA fallback łapie każdy inny adres).
   ['GET', '/'],
   ['GET', '/app.js'],

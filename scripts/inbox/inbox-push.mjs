@@ -220,8 +220,9 @@ export async function main({ client = inboxClient } = {}) {
   try {
     raw = await fs.readFile(INBOX_SKRZYNKA_PATH, 'utf8');
   } catch (e) {
-    console.error(`[inbox-push] Cannot read ${INBOX_SKRZYNKA_PATH}: ${e.message}`);
-    process.exit(1);
+    // Rzut zamiast process.exit: wywołujący (sync, akcja z karty) ma jeszcze coś do zrobienia,
+    // a pull sam odtworzy brakującą notatkę.
+    throw new Error(`Cannot read ${INBOX_SKRZYNKA_PATH}: ${e.message}`);
   }
 
   const section = extractInboxSection(raw);
